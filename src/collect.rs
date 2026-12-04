@@ -42,7 +42,7 @@ pub struct Summary {
 
 /// Stores the reports POSTed by the workstations, one directory per machine, and summarizes them after thirty days;
 /// besides them it serves its favicon and, with a login, the pages of the reports. It sits behind nginx.
-/// The file given to `collect --config` and to `mail --config`.
+/// The file given to `--config` of `collect`, `mail`, `review` and `pending`.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
@@ -210,7 +210,9 @@ async fn store(State((reports, machines)): State<(PathBuf, PathBuf)>, headers: H
         tokio::fs::write(&partial, &json).await?;
         // the time of arrival would tell when the machine was online: the file keeps only the time of the report
         let file = tokio::fs::OpenOptions::new().write(true).open(&partial).await?;
-        file.into_std().await.set_modified(SystemTime::try_from(taken_at).map_err(std::io::Error::other)?)?;
+        file.into_std()
+            .await
+            .set_modified(SystemTime::try_from(taken_at).map_err(std::io::Error::other)?)?;
         tokio::fs::rename(&partial, &path).await?;
         Ok::<_, std::io::Error>(StatusCode::NO_CONTENT)
     };

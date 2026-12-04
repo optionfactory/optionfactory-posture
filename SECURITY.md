@@ -136,7 +136,7 @@ collector connects to Google to sign them in.
   Sans and JetBrains Mono, under the SIL Open Font License, `src/web/fonts/OFL.txt`) are built into the binary like the
   stylesheet; no page reaches another site, so reading one tells nobody else.
 - **The secret**: the client secret is only in the settings file, readable by the collector's user and root, never in
-  the arguments, which other users of the machine can read. `mail` reads the same file.
+  the arguments, which other users of the machine can read. `mail`, `review` and `pending` read the same file.
 
 ## The review: `optionfactory-posture review` and `mail`
 

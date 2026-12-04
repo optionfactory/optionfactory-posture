@@ -132,23 +132,14 @@ pub fn remedy(check: &str) -> Option<&'static str> {
 /// carried: the machine cannot write under another one's name. The list tells whose machine it is, and which machines
 /// should be reporting at all.
 ///
-/// With `owner`, the reminder of that person; with `html`, the same as a mail body, linking to the pages at
-/// `pages_url` when given. Nothing when nothing needs attention.
-pub fn review(
-    reports: &Path,
-    machines: &[Machine],
-    owner: Option<&str>,
-    html: bool,
-    pages_url: Option<&str>,
-) -> Result<(), String> {
+/// With `owner`, the reminder of that person. Nothing when nothing needs attention.
+pub fn review(reports: &Path, machines: &[Machine], owner: Option<&str>) -> Result<(), String> {
     let mut review = Review::read(reports, machines, Timestamp::now())?;
     if let Some(owner) = owner {
         review = review.of_owner(owner);
     }
-    match (review.is_empty(), html) {
-        (true, _) => {}
-        (false, true) => print!("{}", review.html(pages_url)),
-        (false, false) => print!("{}", review.text()),
+    if !review.is_empty() {
+        print!("{}", review.text());
     }
     Ok(())
 }

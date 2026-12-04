@@ -56,17 +56,18 @@ and counts as failing.
 ## Report
 
 ```bash
-optionfactory-posture report --print    # prints the report, sends nothing
+optionfactory-posture report --collector https://<host>/reports
 ```
 
-`--collector` (HTTPS only) and `--state` (default `/var/lib/optionfactory-posture`, with the token of the machine and
-the queue of the reports not sent yet) also come from `POSTURE_COLLECTOR` and `POSTURE_STATE`. Reports wait in the queue
-while the collector is unreachable or the machine is not approved yet, and go out oldest first at the next run; a failed
-sending is a warning, not a failed run. The agent keeps a report the collector refuses with 401 (a machine not approved
-yet) or 5xx, and drops one refused with 400 or 413 (a fault of the report, which would block the queue forever). It
-follows no redirect: a 3xx keeps the report in the queue, like any answer other than a 2xx, a 400 or a 413. The queue is
-readable only by root (directory 0700, reports 0600), and reports older than thirty days, which the collector would
-refuse, are dropped from it.
+`--collector` (HTTPS only) also comes from `POSTURE_COLLECTOR`, which the systemd unit of the package sets from
+`/etc/optionfactory-posture/config`. The token of the machine and the queue of the reports not sent yet are in
+`/var/lib/optionfactory-posture`. To see the checks without sending anything, run `status` (see Status). Reports wait in
+the queue while the collector is unreachable or the machine is not approved yet, and go out oldest first at the next
+run; a failed sending is a warning, not a failed run. The agent keeps a report the collector refuses with 401 (a machine
+not approved yet) or 5xx, and drops one refused with 400 or 413 (a fault of the report, which would block the queue
+forever). It follows no redirect: a 3xx keeps the report in the queue, like any answer other than a 2xx, a 400 or a 413.
+The queue is readable only by root (directory 0700, reports 0600), and reports older than thirty days, which the
+collector would refuse, are dropped from it.
 
 The report describes the machine, never the person using it: no files, sites, applications, sessions or VPN state.
 Besides the checks it carries the hardware, without serial numbers: manufacturer, model, board and BIOS from the
@@ -94,19 +95,20 @@ whatever their outcome. Details stay on their line: control characters become sp
 
 ## Machines
 
-The collector and the review read the same list of machines (`machines` in the settings of the collector, `--machines`
-or `POSTURE_MACHINES` for the review; default `/etc/optionfactory-posture/machines`), one `<name> <owner> <sha256 of the token>` per line, read again at every
-report. The name becomes the directory of the reports of the machine: `[a-z0-9-]` only. A list with two lines sharing a name or
-a token is refused as a whole (reports answered 500, pages and review failing) until it is fixed; owners are read in
-lower case.
+The collector, `review`, `mail` and `pending` read the same list of machines (`machines` in the settings of the
+collector; default `/etc/optionfactory-posture/machines`), one `<name> <owner> <sha256 of the token>` per line, read
+again at every report. The name becomes the directory of the reports of the machine: `[a-z0-9-]` only. A list with two
+lines sharing a name or a token is refused as a whole (reports answered 500, pages and review failing) until it is
+fixed; owners are read in lower case.
 
-At its first run the agent creates its token, random and readable only by root, in `<state>/token`. The collector
-answers 401 to a token not on the list and records the machine as pending in `<reports>/.pending`, with the hostname
-and the machine id its report claims, kept only when they are a hostname (letters, digits, dots and dashes) and a hex
-id, `invalid` otherwise. Anyone can send a report under any hostname: what identifies the machine is the hash of its
-token, which `pending` and `review` print on the server and `id` prints on the machine itself. Once on the list, the
-machine sends its whole queue at its next run; taken off the list, it can no longer send. At most 20 machines wait at
-a time; once a day the collector forgets the ones approved since and those silent for a month.
+At its first run the agent creates its token, random and readable only by root, in
+`/var/lib/optionfactory-posture/token`. The collector answers 401 to a token not on the list and records the machine as
+pending in `<reports>/.pending`, with the hostname and the machine id its report claims, kept only when they are a
+hostname (letters, digits, dots and dashes) and a hex id, `invalid` otherwise. Anyone can send a report under any
+hostname: what identifies the machine is the hash of its token, which `pending` and `review` print on the server and
+`id` prints on the machine itself. Once on the list, the machine sends its whole queue at its next run; taken off the
+list, it can no longer send. At most 20 machines wait at a time; once a day the collector forgets the ones approved
+since and those silent for a month.
 
 ## Collect
 
@@ -193,41 +195,39 @@ other domains are refused. Without `[login]` there are no pages and the collecto
 ## Review, reminders and pending
 
 ```bash
-optionfactory-posture review <reports> --machines <list>
-optionfactory-posture review <reports> --machines <list> --html [--pages-url https://<host>]
-optionfactory-posture review <reports> --machines <list> --owner <email> [--html [--pages-url https://<host>]]
+optionfactory-posture review [--config /etc/optionfactory-posture/collect.conf] [--owner <email>]
 optionfactory-posture mail [--config /etc/optionfactory-posture/collect.conf]
-optionfactory-posture pending <reports> --machines <list>
+optionfactory-posture pending [--config /etc/optionfactory-posture/collect.conf]
 ```
 
-Both read the directory of the reports, which only the user of the collector can read, and the list of machines;
-without `--machines` they read the default list, and fail if it is not there.
+All three read the settings of the collector (see Collect) for the directory of the reports, which only the user of the
+collector can read, and the list of machines, with the same defaults; they fail when the settings or the list of
+machines cannot be read.
 
 `review` covers every machine of the list, with its owner, and each pending one with the first 8 digits of the hash of
 its token. A machine is reported when it never sent a report, when its newest report is older than 7 days (past thirty
 days, when only the daily summaries are left, the date of the latest summary is reported), or when a check has kept
 failing longer than its grace: 2 hours for `firewall`, 24 for `clock-sync`, 48 for `security-updates` and `baseline`, 4
 for the rest. Every report is read, so any that cannot be read is reported, as is one stamped more than an hour ahead.
-Directories of machines no longer on the list are skipped. With `--html` it prints the same as the body of a mail
-(tables with inline styles and system fonts, as mail clients need; no images, the mark is typed, nothing is loaded from
-elsewhere): a headline with its numbers (the machines with checks not passing, without a report for a week, waiting
-for approval; in the reminder of one machine, the checks to fix against those passing), then the findings, linking
-each machine to its page when given `--pages-url`. It prints nothing when nothing needs attention. What machines send (hostnames, details) is escaped in the HTML, and kept on its line in the text: control characters
-become spaces. A check failing because it
-could not run (`unknown`) is reported as `could not run` rather than `failing`.
+Directories of machines no longer on the list are skipped. It prints nothing when nothing needs attention. What machines
+send (hostnames, details) is kept on its line: control characters become spaces. A check failing because it could not
+run (`unknown`) is reported as `could not run` rather than `failing`.
 
 With `--owner`, the reminder for one person: only the machines of that owner (case does not matter), each finding
 followed by what to do about it (the command to run, or to ask IT), without the pending machines and the unreadable
-reports, which only the admins can deal with. The HTML links to the page of the owner, which they can open with their
-own Google login. It prints nothing when their machines are in order.
+reports, which only the admins can deal with. It prints nothing when their machines are in order.
 
-`mail`, meant for a daily timer, reads the settings of the collector: the reports, the list of machines, the public
-address of the pages from `[login]` and the relay from `[mail]`. When something needs attention it mails the review,
-text and HTML, to `admins`, then to each owner of a machine needing attention their reminder, from `from`; the text
-starts with the headline and the numbers of the HTML. The relay
-must offer STARTTLS, checked against the public roots built into the binary, and is greeted with the domain of `from`;
-there are no credentials. When the review cannot be made (the list of machines unreadable, say), the admins get the
-error instead. A reminder that cannot be sent does not stop the others; the command then fails, naming whom it missed.
+`mail`, meant for a daily timer, reads the same settings, and also the public address of the pages from `[login]` and
+the relay from `[mail]`. When something needs attention it mails the review, text and HTML, to `admins`, then to each
+owner of a machine needing attention their reminder, from `from`. The HTML is made of tables with inline styles and
+system fonts, as mail clients need (no images, the mark is typed, nothing is loaded from elsewhere): a headline with its
+numbers (the machines with checks not passing, without a report for a week, waiting for approval; in the reminder of one
+machine, the checks to fix against those passing), then the findings; with `[login]`, they link each machine to its page
+and a reminder to the page of its owner, which they open with their own Google login; what machines send is escaped. The
+text starts with the headline and the numbers of the HTML. The relay must offer STARTTLS, checked against the public
+roots built into the binary, and is greeted with the domain of `from`; there are no credentials. When the review cannot
+be made (the list of machines unreadable, say), the admins get the error instead. A reminder that cannot be sent does
+not stop the others; the command then fails, naming whom it missed.
 
 `pending` prints each pending machine as a line for the list of machines, `<name> <owner> <hash>`, with `<owner>` to
 fill in, after a comment with its machine id and when it was first and last heard from.
