@@ -348,7 +348,7 @@ fn check_name(name: &str, link: bool) -> String {
             url_encode(name),
             escape(name)
         ),
-        false => escape(name),
+        false => format!("<span class=\"check\">{}</span>", escape(name)),
     }
 }
 
@@ -359,48 +359,6 @@ fn short_duration(since: Timestamp, now: Timestamp) -> String {
         ..60 => format!("{minutes} min"),
         60..2880 => format!("{} h", minutes / 60),
         _ => format!("{} d", minutes / 1440),
-    }
-}
-
-/// A finding as a chip, how long it has lasted and its detail. A check `due` is past its grace.
-fn finding_html(finding: &Finding, now: Timestamp, admin: bool, due: bool) -> String {
-    let lasting = |since: Timestamp| {
-        format!(
-            "<span class=\"since\" title=\"since {} UTC\">for {}</span>",
-            minutes(since),
-            for_how_long(since, now)
-        )
-    };
-    match finding {
-        Finding::Check {
-            name,
-            status,
-            since,
-            detail,
-        } => {
-            let (class, state) = match (due, status) {
-                (false, _) => ("grace", " <span class=\"since\">within grace</span>"),
-                (true, Status::Unknown) => ("unknown", " <span class=\"since\">could not run</span>"),
-                (true, _) => ("fail", ""),
-            };
-            format!(
-                "{} {}{state} <span class=\"detail\">{}</span>",
-                check_chip(name, class, admin),
-                lasting(*since),
-                escape(detail)
-            )
-        }
-        Finding::Silent { since } => format!("<span class=\"chip fail\">no report</span> {}", lasting(*since)),
-        Finding::Never => "<span class=\"chip fail\">never reported</span>".to_string(),
-        Finding::Future { at } => format!(
-            "<span class=\"chip fail\">clock ahead</span> <span class=\"detail\">a report stamped {} UTC</span>",
-            minutes(*at)
-        ),
-        Finding::Unreadable { path, error } => format!(
-            "<span class=\"chip fail\">unreadable report</span> <span class=\"detail\">{}: {}</span>",
-            escape(&path.display().to_string()),
-            escape(error)
-        ),
     }
 }
 
@@ -1108,33 +1066,271 @@ pub(super) fn render_machine(web: &Web, viewer: &Viewer, name: &str) -> Result<O
     }
     let kind = Kind::of(reports.first());
 
+    let latest = reports.first();
+    let mut summaries: Vec<Summary> = std::fs::read_dir(web.reports.join(&machine.name).join("daily"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .filter_map(|entry| serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok())
+        .collect();
+    summaries.sort_by_key(|summary| Reverse(summary.date));
+
     let mut body = String::new();
-    heading(&mut body, "Machine", &escape(&machine.name), "");
     // the types are for the admins
-    let kind_link = match viewer.admin {
+    let kind_name = match viewer.admin {
         true => format!("<a href=\"/types/{kind}\">{kind}</a>", kind = kind.slug()),
         false => kind.slug().to_string(),
     };
+    let summary = match latest {
+        None => "No report yet.".to_string(),
+        Some(latest) => {
+            let checks = findings
+                .iter()
+                .filter(|finding| matches!(finding, Finding::Check { .. }))
+                .count();
+            let mut parts = vec![
+                match checks {
+                    0 => "No check to fix".to_string(),
+                    1 => "1 check to fix".to_string(),
+                    n => format!("{n} checks to fix"),
+                },
+                format!(
+                    "{} passing",
+                    latest
+                        .checks
+                        .iter()
+                        .filter(|check| check.status == Status::Pass)
+                        .count()
+                ),
+            ];
+            if !within_grace.is_empty() {
+                parts.push(format!("{} within grace", within_grace.len()));
+            }
+            let system = match latest.os.pretty_name.is_empty() {
+                true => String::new(),
+                false => format!(", {}", escape(&latest.os.pretty_name)),
+            };
+            format!(
+                "{}. Last report {}{system}.",
+                parts.join(", "),
+                ago(latest.taken_at, now)
+            )
+        }
+    };
+    heading(
+        &mut body,
+        &format!(
+            "Machine · {kind_name} · <a href=\"/people/{}\">{}</a>",
+            url_encode(&machine.owner),
+            escape(&machine.owner)
+        ),
+        &escape(&machine.name),
+        &summary,
+    );
+
+    // one square a day: the most checks not passing in a report of the day, from the reports or else the summaries
+    let today = jiff::tz::TimeZone::UTC.to_datetime(now).date();
+    let days: Vec<jiff::civil::Date> = (0..30i64)
+        .rev()
+        .map(|back| today - jiff::Span::new().days(back))
+        .collect();
+    body.push_str(
+        "<section id=\"days\" class=\"days\" aria-label=\"Last 30 days\"><div class=\"days-head\">\
+         <span>Last 30 days, one square a day</span><span class=\"days-legend\"><span class=\"day pass\"></span>all \
+         passing <span class=\"day fail\"></span>something not passing <span class=\"day none\"></span>no report</span>\
+         </div><ol>",
+    );
+    for day in &days {
+        let not_passing = reports
+            .iter()
+            .filter(|report| jiff::tz::TimeZone::UTC.to_datetime(report.taken_at).date() == *day)
+            .map(|report| {
+                report
+                    .checks
+                    .iter()
+                    .filter(|check| check.status != Status::Pass)
+                    .count()
+            })
+            .max()
+            .or_else(|| {
+                summaries.iter().find(|summary| summary.date == *day).map(|summary| {
+                    summary
+                        .checks
+                        .values()
+                        .filter(|status| **status != Status::Pass)
+                        .count()
+                })
+            });
+        let (class, title, count) = match not_passing {
+            None => ("none", "no report".to_string(), String::new()),
+            Some(0) => ("pass", "every check passes".to_string(), String::new()),
+            Some(1) => ("fail", "1 check not passing".to_string(), "1".to_string()),
+            Some(n) => ("fail", format!("{n} checks not passing"), n.to_string()),
+        };
+        let _ = write!(body, "<li class=\"day {class}\" title=\"{day}: {title}\">{count}</li>");
+    }
     let _ = write!(
         body,
-        "<p class=\"lead\"><a href=\"/people/{}\">{}</a> · {kind_link}</p>",
-        url_encode(&machine.owner),
-        escape(&machine.owner),
+        "</ol><div class=\"days-ends\"><span>{}</span><span>today</span></div></section>",
+        days[0].strftime("%-d %B")
     );
-    if findings.is_empty() {
-        body.push_str("<p class=\"verdict pass\">Nothing needs attention.</p>");
-    } else {
-        body.push_str("<div class=\"verdict fail\">Needs attention<ul class=\"findings\">");
-        for finding in &findings {
-            let _ = write!(
-                body,
-                "<li>{}{}</li>",
-                finding_html(finding, now, viewer.admin, true),
-                remedy_html(finding.remedy())
-            );
-        }
-        body.push_str("</ul></div>");
+
+    body.push_str("<div class=\"columns\"><section id=\"fix\" class=\"fix\"><h2>To fix</h2>");
+    if findings.is_empty() && within_grace.is_empty() {
+        body.push_str("<p class=\"card ok\">Nothing needs attention.</p>");
     }
+    for (finding, due) in findings
+        .iter()
+        .map(|finding| (finding, true))
+        .chain(within_grace.iter().map(|finding| (finding, false)))
+    {
+        let lasting = |words: &str, since: Timestamp| {
+            format!(
+                "<span class=\"lasting\" title=\"since {} UTC\">{words} {}</span>",
+                minutes(since),
+                for_how_long(since, now)
+            )
+        };
+        let (class, title, lasting, detail) = match finding {
+            Finding::Check {
+                name,
+                status,
+                since,
+                detail,
+            } => {
+                let (class, words) = match (status, due) {
+                    (Status::Unknown, _) => ("card unknown", "Could not run for"),
+                    (_, true) => ("card", "Not passing for"),
+                    (_, false) => ("card grace", "Within its grace, not passing for"),
+                };
+                (
+                    class,
+                    check_name(name, viewer.admin),
+                    lasting(words, *since),
+                    escape(detail),
+                )
+            }
+            Finding::Silent { since } => (
+                "card",
+                "No report".to_string(),
+                lasting("Silent for", *since),
+                String::new(),
+            ),
+            Finding::Never => (
+                "card",
+                "Never reported".to_string(),
+                String::new(),
+                "No report has arrived from this machine.".to_string(),
+            ),
+            Finding::Future { at } => (
+                "card",
+                "Clock ahead".to_string(),
+                String::new(),
+                format!("A report stamped {} UTC, more than an hour ahead.", minutes(*at)),
+            ),
+            Finding::Unreadable { path, error } => (
+                "card",
+                "Unreadable report".to_string(),
+                String::new(),
+                format!("{}: {}", escape(&path.display().to_string()), escape(error)),
+            ),
+        };
+        let _ = write!(
+            body,
+            "<div class=\"{class}\"><div class=\"card-head\"><h3>{title}</h3>{lasting}</div>"
+        );
+        if !detail.is_empty() {
+            let _ = write!(body, "<p class=\"detail\">{detail}</p>");
+        }
+        match finding.remedy() {
+            Some(command) if command.starts_with("sudo ") => {
+                let _ = write!(
+                    body,
+                    "<pre class=\"command\"><span aria-hidden=\"true\">$ </span>{}</pre>",
+                    escape(command)
+                );
+            }
+            Some(remedy) => {
+                let _ = write!(body, "<p class=\"remedy\">To do: {}</p>", escape(remedy));
+            }
+            None => {}
+        }
+        body.push_str("</div>");
+    }
+    if let Some(latest) = latest {
+        let passing: Vec<String> = latest
+            .checks
+            .iter()
+            .filter(|check| check.status == Status::Pass)
+            .map(|check| check_name(&check.name, viewer.admin))
+            .collect();
+        if !passing.is_empty() {
+            let _ = write!(body, "<h2>Passing</h2><p class=\"passing\">{}</p>", passing.join(" "));
+        }
+    }
+    body.push_str("</section><aside id=\"hardware\"><h2>Hardware</h2>");
+    match latest {
+        None => body.push_str("<p class=\"empty\">No reports.</p>"),
+        Some(latest) if latest.hardware.cpu.is_empty() => {
+            body.push_str("<p class=\"empty\">The agent of the latest report does not send the hardware.</p>")
+        }
+        Some(latest) => {
+            let hardware = &latest.hardware;
+            let joined = |parts: [&str; 2], separator: &str| {
+                parts
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(separator)
+            };
+            let flaws = hardware
+                .cpu_vulnerabilities
+                .values()
+                .filter(|state| state.as_str() == "Not affected")
+                .count();
+            body.push_str("<dl class=\"facts\">");
+            for (label, value) in [
+                ("Manufacturer", hardware.vendor.clone()),
+                ("Model", joined([&hardware.product, &hardware.product_version], " ")),
+                ("Board", hardware.board.clone()),
+                ("BIOS", joined([&hardware.bios_version, &hardware.bios_date], ", ")),
+                ("CPU", format!("{}, {} threads", hardware.cpu, hardware.cpu_threads)),
+                ("Microcode", hardware.microcode.clone()),
+                ("Memory", gib(hardware.memory_kib)),
+                (
+                    "CPU flaws",
+                    format!("{flaws} of {} do not affect it", hardware.cpu_vulnerabilities.len()),
+                ),
+            ] {
+                if !value.is_empty() {
+                    let _ = write!(body, "<div><dt>{label}</dt><dd>{}</dd></div>", escape(&value));
+                }
+            }
+            body.push_str("</dl>");
+        }
+    }
+    if let Some(latest) = latest {
+        let chassis = latest
+            .chassis_type
+            .map(|chassis| format!(" (chassis type {chassis})"))
+            .unwrap_or_default();
+        let _ = write!(
+            body,
+            "<h2>Report</h2><dl class=\"facts\"><div><dt>Taken</dt><dd>{} ({})</dd></div>\
+             <div><dt>Hostname</dt><dd>{}</dd></div><div><dt>System</dt><dd>{}</dd></div>\
+             <div><dt>Kernel</dt><dd>{}</dd></div><div><dt>Agent</dt><dd>{}</dd></div>\
+             <div><dt>Type</dt><dd>{}{chassis}</dd></div></dl>",
+            minutes(latest.taken_at),
+            ago(latest.taken_at, now),
+            escape(&latest.hostname),
+            escape(&latest.os.pretty_name),
+            escape(&latest.kernel),
+            escape(&latest.agent),
+            kind.slug(),
+        );
+    }
+    body.push_str("<p class=\"quiet\">Posture measures the machine, not the work done on it.</p></aside></div>");
 
     section(
         &mut body,
@@ -1142,26 +1338,9 @@ pub(super) fn render_machine(web: &Web, viewer: &Viewer, name: &str) -> Result<O
         "Latest report",
         "Every check of the latest report, those not passing first, with what the agent found and what to do.",
     );
-    match reports.first() {
+    match latest {
         None => body.push_str("<p class=\"empty\">No reports.</p>"),
         Some(latest) => {
-            let chassis = latest
-                .chassis_type
-                .map(|chassis| format!(" (chassis type {chassis})"))
-                .unwrap_or_default();
-            let _ = write!(
-                body,
-                "<dl class=\"facts\"><div><dt>Taken</dt><dd>{} ({})</dd></div><div><dt>Hostname</dt><dd>{}</dd></div>\
-                 <div><dt>System</dt><dd>{}</dd></div><div><dt>Kernel</dt><dd>{}</dd></div>\
-                 <div><dt>Agent</dt><dd>{}</dd></div><div><dt>Type</dt><dd>{}{chassis}</dd></div></dl>",
-                minutes(latest.taken_at),
-                ago(latest.taken_at, now),
-                escape(&latest.hostname),
-                escape(&latest.os.pretty_name),
-                escape(&latest.kernel),
-                escape(&latest.agent),
-                kind.slug(),
-            );
             body.push_str(
                 "<div class=\"table\"><table><thead><tr><th>Check</th><th>Outcome</th><th>Since</th><th>Detail</th>\
                  </tr></thead><tbody>",
@@ -1174,8 +1353,8 @@ pub(super) fn render_machine(web: &Web, viewer: &Viewer, name: &str) -> Result<O
                     (Status::Pass, _) => ("pass", String::new(), String::new()),
                     (status, Some((finding, due))) => {
                         let outcome = match (due, status) {
+                            (_, Status::Unknown) => "could not run",
                             (false, _) => "within grace",
-                            (true, Status::Unknown) => "could not run",
                             (true, _) => "fail",
                         };
                         let since = match finding {
@@ -1207,14 +1386,7 @@ pub(super) fn render_machine(web: &Web, viewer: &Viewer, name: &str) -> Result<O
                     } else {
                         "attention"
                     },
-                    match viewer.admin {
-                        true => format!(
-                            "<a class=\"check\" href=\"/checks/{}\">{}</a>",
-                            url_encode(&check.name),
-                            escape(&check.name)
-                        ),
-                        false => escape(&check.name),
-                    },
+                    check_name(&check.name, viewer.admin),
                     escape(&check.detail),
                 );
             }
@@ -1225,16 +1397,16 @@ pub(super) fn render_machine(web: &Web, viewer: &Viewer, name: &str) -> Result<O
 
     section(
         &mut body,
-        "hardware",
-        "Hardware",
+        "devices",
+        "Devices and CPU flaws",
         "What the latest report says the machine is made of, as the firmware, the kernel and the drivers describe it.",
     );
-    match reports.first() {
+    match latest {
         None => body.push_str("<p class=\"empty\">No reports.</p>"),
         Some(latest) if latest.hardware.cpu.is_empty() => {
             body.push_str("<p class=\"empty\">The agent of the latest report does not send the hardware.</p>")
         }
-        Some(latest) => hardware(&mut body, latest),
+        Some(latest) => devices(&mut body, latest),
     }
     body.push_str("</section>");
 
@@ -1310,14 +1482,6 @@ pub(super) fn render_machine(web: &Web, viewer: &Viewer, name: &str) -> Result<O
     }
     body.push_str("</section>");
 
-    let mut summaries: Vec<Summary> = std::fs::read_dir(web.reports.join(&machine.name).join("daily"))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
-        .filter_map(|entry| serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok())
-        .collect();
-    summaries.sort_by_key(|summary| Reverse(summary.date));
     section(
         &mut body,
         "daily",
@@ -1343,8 +1507,10 @@ pub(super) fn render_machine(web: &Web, viewer: &Viewer, name: &str) -> Result<O
         &machine.name,
         "/",
         &[
-            ("latest", "Latest report"),
+            ("fix", "To fix"),
             ("hardware", "Hardware"),
+            ("latest", "Latest report"),
+            ("devices", "Devices"),
             ("listening", "Listening ports"),
             ("history", "Last thirty days"),
             ("daily", "Daily summaries"),
@@ -1354,36 +1520,13 @@ pub(super) fn render_machine(web: &Web, viewer: &Viewer, name: &str) -> Result<O
     )))
 }
 
-fn hardware(body: &mut String, latest: &Report) {
-    let hardware = &latest.hardware;
-    let gib = |kib: u64| format!("{:.1} GiB", kib as f64 / (1024.0 * 1024.0));
-    let model = [hardware.product.as_str(), hardware.product_version.as_str()]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let bios = [hardware.bios_version.as_str(), hardware.bios_date.as_str()]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(", ");
-    let cpu = format!("{}, {} threads", hardware.cpu, hardware.cpu_threads);
-    body.push_str("<dl class=\"facts\">");
-    for (label, value) in [
-        ("Manufacturer", hardware.vendor.as_str()),
-        ("Model", &model),
-        ("Board", &hardware.board),
-        ("BIOS", &bios),
-        ("CPU", &cpu),
-        ("Microcode", &hardware.microcode),
-        ("Memory", &gib(hardware.memory_kib)),
-    ] {
-        if !value.is_empty() {
-            let _ = write!(body, "<div><dt>{label}</dt><dd>{}</dd></div>", escape(value));
-        }
-    }
-    body.push_str("</dl>");
+fn gib(kib: u64) -> String {
+    format!("{:.1} GiB", kib as f64 / (1024.0 * 1024.0))
+}
 
+/// The graphics and network cards and the CPU flaws, from the hardware of the latest report.
+fn devices(body: &mut String, latest: &Report) {
+    let hardware = &latest.hardware;
     body.push_str("<h3>Graphics</h3>");
     if hardware.gpus.is_empty() {
         body.push_str("<p class=\"empty\">None.</p>");

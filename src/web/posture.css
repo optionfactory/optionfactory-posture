@@ -137,7 +137,7 @@ code {
 
 /* machine and check names are identifiers */
 a[href^="/machines/"],
-a.check {
+.check {
     font-family: var(--font-mono);
     font-weight: 500;
 }
@@ -387,30 +387,8 @@ p.empty {
     }
 }
 
-/* Verdict of a machine, under its name */
-.verdict {
-    margin-bottom: 2rem;
-    padding: 1.25rem 1.5rem;
-    border: 1px solid var(--divider);
-    border-radius: var(--radius-control);
-    background: var(--card);
-
-    &.pass {
-        border-top: 2px solid var(--blue);
-        color: var(--ink);
-    }
-
-    &.fail {
-        border-top: 2px solid var(--orange);
-        font-family: var(--font-title);
-        font-size: 1.125rem;
-    }
-}
-
+/* Key and value lists */
 .facts {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 0 2rem;
     margin-bottom: 1.5rem;
 
     &>div {
@@ -422,6 +400,7 @@ p.empty {
     }
 
     dt {
+        flex: none;
         color: var(--text-muted);
     }
 
@@ -429,6 +408,202 @@ p.empty {
         text-align: right;
         overflow-wrap: anywhere;
     }
+}
+
+/* The machine: the last 30 days, one square a day */
+.days {
+    margin-bottom: 2.5rem;
+
+    .days-head,
+    .days-ends {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0.5rem;
+        font-size: 0.8125rem;
+        color: var(--text-muted);
+    }
+
+    .days-ends {
+        margin-top: 0.5rem;
+        font-size: 0.75rem;
+    }
+
+    .days-legend .day {
+        display: inline-block;
+        width: 0.625rem;
+        height: 0.625rem;
+        margin: 0 0.25rem 0 0.5rem;
+        border-radius: 2px;
+    }
+
+    ol {
+        display: grid;
+        grid-template-columns: repeat(30, minmax(0, 1fr));
+        gap: 4px;
+        margin-top: 0.625rem;
+        list-style: none;
+
+        @media (max-width: 600px) {
+            grid-template-columns: repeat(15, minmax(0, 1fr));
+        }
+    }
+
+    ol .day {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 28px;
+        border-radius: 6px;
+        font-size: 0.75rem;
+        font-weight: 600;
+    }
+
+    .day.pass {
+        background: var(--blue);
+    }
+
+    .day.fail {
+        color: var(--on-orange);
+        background: var(--orange);
+    }
+
+    .day.none {
+        border: 1px dashed var(--ink-muted);
+    }
+}
+
+/* What to fix and what passes beside the hardware; one column on narrow screens */
+.columns {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 2.5rem;
+    margin-bottom: 3rem;
+
+    &>section {
+        flex: 999 1 560px;
+        min-width: 0;
+    }
+
+    &>aside {
+        flex: 1 1 340px;
+        min-width: 0;
+    }
+
+    h2 {
+        margin-bottom: 1rem;
+        font-size: 1.375rem;
+    }
+
+    h2:not(:first-child) {
+        margin-top: 2.5rem;
+    }
+
+    section+section {
+        margin-top: 0;
+    }
+}
+
+/* A finding: a quiet card under a 2px orange rule, outlined in orange while still within its grace */
+.card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+    padding: 1.375rem 1.5rem 1.5rem;
+    border: 1px solid var(--divider);
+    border-top: 2px solid var(--orange);
+    border-radius: var(--radius-control);
+
+    &.grace {
+        border-color: var(--orange);
+        border-top-width: 1px;
+    }
+
+    &.unknown {
+        border-top: 1px dashed var(--ink-muted);
+    }
+
+    &.ok {
+        border-top: 2px solid var(--blue);
+    }
+
+    .card-head {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 0.5rem 1rem;
+    }
+
+    h3 {
+        margin: 0;
+        font-size: 1.0625rem;
+        overflow-wrap: anywhere;
+
+        .check {
+            font-size: 1rem;
+            color: var(--ink);
+        }
+    }
+
+    .lasting {
+        color: var(--orange-text);
+    }
+
+    &.unknown .lasting {
+        color: var(--ink-secondary);
+    }
+
+    .remedy {
+        margin: 0;
+        font-size: 0.875rem;
+        color: var(--ink);
+    }
+}
+
+/* A command to run: the copy is by hand, the pages run no script */
+pre.command {
+    padding: 0.75rem 1rem;
+    background: var(--code-bg);
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-control);
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+
+    span {
+        color: var(--blue-text);
+    }
+}
+
+/* Passing checks: quiet pills */
+p.passing {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+
+    .check {
+        padding: 0.25rem 0.75rem;
+        border: 1px solid var(--divider);
+        border-radius: var(--radius-pill);
+        font-size: 0.75rem;
+        font-weight: 400;
+        color: var(--ink-secondary);
+    }
+
+    a.check:hover {
+        color: var(--ink);
+        text-decoration: none;
+    }
+}
+
+p.quiet {
+    margin-top: 1rem;
+    font-size: 0.8125rem;
+    color: var(--text-muted);
 }
 
 /* Tables: rules between rows, no boxes; on narrow screens one item per row */
@@ -846,12 +1021,6 @@ ul.findings {
     margin-top: 0.25rem;
     font-size: 0.8125rem;
     color: var(--blue-text);
-}
-
-.verdict ul.findings {
-    margin-top: 0.75rem;
-    font-family: var(--font-text);
-    font-size: 0.875rem;
 }
 
 /* What a check verifies, under its name */

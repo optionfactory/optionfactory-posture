@@ -146,19 +146,23 @@ longer.
 With a `[login]` section, a Google OAuth client whose redirect URIs include `<public_url>/oidc/callback`, the collector
 also serves:
 
-- `/`: every machine of the list with its owner, its type, the time of its latest report and one line per finding (the
-  check, for how long, its detail), then the checks still within their grace; for each check, how many machines pass,
-  fail or cannot run it and which do not pass; the pending machines with the full hash of their token. The summary
-  cards lead to the machines they count (`?show=attention`, `?show=passing`);
+- `/`: every machine of the list with its owner, its type and the time of its latest report, in a grid with one
+  column per check not passing on one of them: a blank cell passes, a filled mark tells for how long the check has not
+  passed beyond its grace, an outlined one a check still within its grace, a dashed one a check that could not run
+  (the time and the detail are on hover); for each check, how many machines pass, fail or cannot run it and which do
+  not pass; the pending machines with the full hash of their token. The filters and the summary numbers lead to the
+  machines needing attention or passing every check (`?show=attention`, `?show=passing`);
 - `/people` and `/people/<owner>`: the owners with their machines and what needs attention on each, and the machines of
-  one owner;
+  one owner in the grid of `/`;
 - `/types` and `/types/<laptop|workstation|unknown>`: the machines by type, from the SMBIOS chassis type of their latest
   report (`unknown`: no report, an agent that does not send it yet, or a chassis that is neither, such as a virtual
-  machine), with the checks most failed on each type;
+  machine), with the checks most failed on each type, and the machines of one type in the grid of `/`;
 - `/checks` and `/checks/<name>`: every check with what it verifies and the machines not passing it; for one check, those
   machines with how long and why, longest first, what to do, and the machines passing it;
-- `/machines/<name>`: what needs attention and what to do, the latest report in full (the checks not passing first),
-  the hardware, the listening ports, the reports of the last thirty days and the daily summaries.
+- `/machines/<name>`: one square for each of the last thirty days (every check passing, how many checks not passing,
+  or no report), what needs attention and what to do, the checks passing, the hardware, the latest report in full (the
+  checks not passing first), the graphics and network cards and the CPU flaws, the listening ports, the reports of the
+  last thirty days and the daily summaries.
 
 The pages load nothing from another site: the stylesheet, the favicon and the fonts (Space Grotesk, Plus Jakarta Sans
 and JetBrains Mono, the latin `woff2` files under the SIL Open Font License, `src/web/fonts/OFL.txt`) are built into
