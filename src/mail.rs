@@ -61,9 +61,13 @@ pub fn send(config: &Path) -> Result<(), String> {
             .map(|_| ())
     };
     let pages_url = settings.login.as_ref().map(|login| login.public_url.as_str());
-    let with_link = |text: String, review: &Review| match pages_url {
-        Some(url) => format!("{text}\n{}\n", review.link(url)),
-        None => text,
+    // what the HTML says: the headline with its numbers, the findings, the link to the pages
+    let text = |review: &Review| {
+        let text = format!("{}\n\n{}", review.summary(), review.text());
+        match pages_url {
+            Some(url) => format!("{text}\n{}\n", review.link(url)),
+            None => text,
+        }
     };
 
     let machines = match machines::read(&settings.machines) {
@@ -80,7 +84,7 @@ pub fn send(config: &Path) -> Result<(), String> {
     deliver(
         &mail.admins,
         format!("Posture: {} to look at", review.count()),
-        with_link(review.text(), &review),
+        text(&review),
         Some(review.html(pages_url)),
     )?;
     let mut unsent = Vec::new();
@@ -92,7 +96,7 @@ pub fn send(config: &Path) -> Result<(), String> {
         let sent = deliver(
             &owner,
             format!("Posture: {} to look at on your machines", reminder.count()),
-            with_link(reminder.text(), &reminder),
+            text(&reminder),
             Some(reminder.html(pages_url)),
         );
         if let Err(e) = sent {

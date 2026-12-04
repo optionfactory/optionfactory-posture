@@ -193,8 +193,10 @@ days, when only the daily summaries are left, the date of the latest summary is 
 failing longer than its grace: 2 hours for `firewall`, 24 for `clock-sync`, 48 for `security-updates` and `baseline`, 4
 for the rest. Every report is read, so any that cannot be read is reported, as is one stamped more than an hour ahead.
 Directories of machines no longer on the list are skipped. With `--html` it prints the same as the body of a mail
-(inline styles, the light palette of the pages), linking each machine to its page when given `--pages-url`, and prints
-nothing when nothing needs attention. What machines send (hostnames, details) is escaped in the HTML, and kept on its line in the text: control characters
+(tables with inline styles and system fonts, as mail clients need; no images, the mark is typed, nothing is loaded from
+elsewhere): a headline with its numbers (the machines with checks not passing, without a report for a week, waiting
+for approval; in the reminder of one machine, the checks to fix against those passing), then the findings, linking
+each machine to its page when given `--pages-url`. It prints nothing when nothing needs attention. What machines send (hostnames, details) is escaped in the HTML, and kept on its line in the text: control characters
 become spaces. A check failing because it
 could not run (`unknown`) is reported as `could not run` rather than `failing`.
 
@@ -205,7 +207,8 @@ own Google login. It prints nothing when their machines are in order.
 
 `mail`, meant for a daily timer, reads the settings of the collector: the reports, the list of machines, the public
 address of the pages from `[login]` and the relay from `[mail]`. When something needs attention it mails the review,
-text and HTML, to `admins`, then to each owner of a machine needing attention their reminder, from `from`. The relay
+text and HTML, to `admins`, then to each owner of a machine needing attention their reminder, from `from`; the text
+starts with the headline and the numbers of the HTML. The relay
 must offer STARTTLS, checked against the public roots built into the binary, and is greeted with the domain of `from`;
 there are no credentials. When the review cannot be made (the list of machines unreadable, say), the admins get the
 error instead. A reminder that cannot be sent does not stop the others; the command then fails, naming whom it missed.

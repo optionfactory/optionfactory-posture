@@ -145,7 +145,7 @@ sent stays on its line: control characters, line separators and direction marks 
 machines: never those of others, the pending machines or the paths of unreadable reports. It writes nothing and
 connects only to the relay of `[mail]`, over STARTTLS checked against the public roots built into the binary, and
 refuses to go on in clear text. It has no SMTP credentials: the relay trusts the address of the server. The HTML of the
-mails escapes what machines send, as the pages do, and pending machines appear with their cleaned hostname and the
+mails escapes what machines send, as the pages do, holds no image and loads nothing from elsewhere, and pending machines appear with their cleaned hostname and the
 first 8 digits of their hash. Meant for a daily timer, it can run as the collector's user (in optionfactory's
 deployment it does, with the same hardening).
 

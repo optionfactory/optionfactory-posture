@@ -1,6 +1,6 @@
 use crate::machines::{self, Machine, Pending};
 use crate::report::{Report, Status};
-use crate::web::pages::escape;
+use crate::web::pages::{escape, for_how_long};
 use crate::web::url_encode;
 use jiff::{SignedDuration, Timestamp};
 use std::collections::BTreeMap;
@@ -52,12 +52,6 @@ pub enum Finding {
 /// send the terminal escape sequences.
 impl fmt::Display for Finding {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        // also the line separators and the direction marks, which would move or hide the rest of the line
-        let invisible = |c: char| {
-            c.is_control()
-                || matches!(c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        };
-        let line = |text: &str| -> String { text.chars().map(|c| if invisible(c) { ' ' } else { c }).collect() };
         match self {
             Finding::Check {
                 name,
@@ -76,6 +70,16 @@ impl fmt::Display for Finding {
             }
         }
     }
+}
+
+/// What a machine sent, as one line: control characters, and the line separators and the direction marks that would
+/// move or hide the rest of the line, become spaces.
+fn line(text: &str) -> String {
+    let invisible = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+    };
+    text.chars().map(|c| if invisible(c) { ' ' } else { c }).collect()
 }
 
 impl Finding {
@@ -149,20 +153,45 @@ pub fn review(
 /// What needs attention: the machines with findings, and the machines waiting for approval. Read once, then narrowed
 /// to each owner for their reminder.
 pub struct Review<'a> {
-    attention: Vec<(&'a Machine, Vec<Finding>)>,
+    machines: &'a [Machine],
+    attention: Vec<Attention<'a>>,
     pending: Vec<(String, Pending, Timestamp)>,
     /// The person a reminder is for; `None` for the review of the admins.
     owner: Option<String>,
     now: Timestamp,
 }
 
+/// A machine with findings, with the time of its latest report and how many checks pass in it.
+struct Attention<'a> {
+    machine: &'a Machine,
+    findings: Vec<Finding>,
+    latest: Option<Timestamp>,
+    passing: usize,
+}
+
 impl<'a> Review<'a> {
     pub fn read(reports: &Path, machines: &'a [Machine], now: Timestamp) -> Result<Review<'a>, String> {
         Ok(Review {
+            machines,
             attention: machines
                 .iter()
-                .map(|machine| (machine, reviewed(reports, machine, now).findings))
-                .filter(|(_, findings)| !findings.is_empty())
+                .map(|machine| {
+                    let Reviewed { reports, findings, .. } = reviewed(reports, machine, now);
+                    let latest = reports.first();
+                    Attention {
+                        machine,
+                        findings,
+                        latest: latest.map(|latest| latest.taken_at),
+                        passing: latest.map_or(0, |latest| {
+                            latest
+                                .checks
+                                .iter()
+                                .filter(|check| check.status == Status::Pass)
+                                .count()
+                        }),
+                    }
+                })
+                .filter(|attention| !attention.findings.is_empty())
                 .collect(),
             pending: machines::pending(reports, machines)?,
             owner: None,
@@ -174,16 +203,21 @@ impl<'a> Review<'a> {
     /// unreadable reports, which only the admins can deal with.
     pub fn of_owner(&self, owner: &str) -> Review<'a> {
         Review {
+            machines: self.machines,
             attention: self
                 .attention
                 .iter()
-                .filter(|(machine, _)| machine.owner.eq_ignore_ascii_case(owner))
-                .map(|(machine, findings)| {
-                    let findings: Vec<Finding> =
-                        findings.iter().filter(|finding| finding.for_owner()).cloned().collect();
-                    (*machine, findings)
+                .filter(|attention| attention.machine.owner.eq_ignore_ascii_case(owner))
+                .map(|attention| Attention {
+                    findings: attention
+                        .findings
+                        .iter()
+                        .filter(|finding| finding.for_owner())
+                        .cloned()
+                        .collect(),
+                    ..*attention
                 })
-                .filter(|(_, findings)| !findings.is_empty())
+                .filter(|attention| !attention.findings.is_empty())
                 .collect(),
             pending: Vec::new(),
             owner: Some(owner.to_ascii_lowercase()),
@@ -196,7 +230,7 @@ impl<'a> Review<'a> {
         let mut owners: Vec<String> = self
             .attention
             .iter()
-            .map(|(machine, _)| machine.owner.to_ascii_lowercase())
+            .map(|attention| attention.machine.owner.to_ascii_lowercase())
             .collect();
         owners.sort();
         owners.dedup();
@@ -209,13 +243,17 @@ impl<'a> Review<'a> {
 
     /// The findings and the pending machines: what the subject of a mail counts.
     pub fn count(&self) -> usize {
-        self.attention.iter().map(|(_, findings)| findings.len()).sum::<usize>() + self.pending.len()
+        self.attention
+            .iter()
+            .map(|attention| attention.findings.len())
+            .sum::<usize>()
+            + self.pending.len()
     }
 
     /// One line per finding and per pending machine; in a reminder, what to do indented under each finding.
     pub fn text(&self) -> String {
         let mut text = String::new();
-        for (machine, findings) in &self.attention {
+        for Attention { machine, findings, .. } in &self.attention {
             for finding in findings {
                 match &self.owner {
                     Some(_) => {
@@ -253,131 +291,380 @@ impl<'a> Review<'a> {
 }
 
 const FONT: &str = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-const MUTED: &str = "#475569";
-const BORDER: &str = "#cbd5e1";
-const PRIMARY: &str = "#0369a1";
-const DANGER: &str = "#b91c1c";
-const WARNING: &str = "#b45309";
+const MONO: &str = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
+const DARK: &str = "#13181C";
+const CARD: &str = "#FBFBFB";
+const DIVIDER: &str = "#C9CDD1";
+const SECONDARY: &str = "#4A5258";
+const MUTED: &str = "#6B7278";
+const BLUE: &str = "#1E56D9";
+const BLUE_TEXT: &str = "#1A47B0";
+const ORANGE: &str = "#C2441A";
+/// The grey of the mark of the pages, `branding/favicon.ico`.
+const MARK: &str = "#91979E";
 
 impl Review<'_> {
-    /// Tables and inline styles, the light palette of the pages: mail clients drop stylesheets and most of CSS.
+    /// The headline of a mail.
+    pub fn headline(&self) -> String {
+        match (&self.owner, self.attention.as_slice()) {
+            (Some(_), []) => "Your machines are in order".to_string(),
+            (Some(_), [one]) => {
+                let checks = one
+                    .findings
+                    .iter()
+                    .filter(|finding| matches!(finding, Finding::Check { .. }))
+                    .count();
+                match (checks == one.findings.len(), checks) {
+                    (true, 1) => format!("{} has 1 check to fix", one.machine.name),
+                    (true, n) => format!("{} has {n} checks to fix", one.machine.name),
+                    (false, _) => format!("{} needs attention", one.machine.name),
+                }
+            }
+            (Some(owner), attention) => {
+                let theirs = self
+                    .machines
+                    .iter()
+                    .filter(|machine| machine.owner.eq_ignore_ascii_case(owner))
+                    .count();
+                match (attention.len(), theirs) {
+                    (2, 2) => "Both your machines need attention".to_string(),
+                    (n, all) if n == all => format!("All {n} of your machines need attention"),
+                    (n, all) => format!("{n} of your {all} machines need attention"),
+                }
+            }
+            (None, []) => "No machine needs attention".to_string(),
+            (None, [_]) => format!("1 of {} machines needs attention", self.machines.len()),
+            (None, attention) => format!("{} of {} machines need attention", attention.len(), self.machines.len()),
+        }
+    }
+
+    /// Machines with checks not passing, machines without a report for a week, machines waiting for approval: the
+    /// numbers of the review.
+    fn numbers(&self) -> [(usize, &'static str); 3] {
+        let with = |found: fn(&Finding) -> bool| {
+            self.attention
+                .iter()
+                .filter(|attention| attention.findings.iter().any(found))
+                .count()
+        };
+        [
+            (
+                with(|finding| matches!(finding, Finding::Check { .. })),
+                "with checks not passing",
+            ),
+            (
+                with(|finding| matches!(finding, Finding::Silent { .. } | Finding::Never)),
+                "with no report for a week",
+            ),
+            (self.pending.len(), "waiting for approval"),
+        ]
+    }
+
+    /// The first line of the text of a mail: the headline with the numbers the HTML shows under it.
+    pub fn summary(&self) -> String {
+        match (&self.owner, self.attention.as_slice()) {
+            (Some(_), [one]) => format!("{}; {} checks pass.", self.headline(), one.passing),
+            (Some(_), _) => format!("{}.", self.headline()),
+            (None, _) => {
+                let numbers: Vec<String> = self
+                    .numbers()
+                    .iter()
+                    .map(|(count, label)| format!("{count} {label}"))
+                    .collect();
+                format!("{}: {}.", self.headline(), numbers.join(", "))
+            }
+        }
+    }
+
+    /// Tables and inline styles: mail clients drop stylesheets, flex and grid, and do not load fonts. No images, nothing
+    /// loaded from elsewhere: the mark is typed.
     pub fn html(&self, pages_url: Option<&str>) -> String {
-        let (attention, pending, owner, now) = (&self.attention, &self.pending, self.owner.as_deref(), self.now);
+        let (pending, owner, now) = (&self.pending, self.owner.as_deref(), self.now);
         let pages_url = pages_url.map(|url| escape(url.trim_end_matches('/')));
-        let mut summary = Vec::new();
-        match (attention.len(), owner) {
-            (0, _) => {}
-            (1, None) => summary.push("1 machine needs attention".to_string()),
-            (n, None) => summary.push(format!("{n} machines need attention")),
-            (1, Some(_)) => summary.push("1 of your machines needs attention".to_string()),
-            (n, Some(_)) => summary.push(format!("{n} of your machines need attention")),
-        }
-        if !pending.is_empty() {
-            summary.push(format!("{} waiting for approval", pending.len()));
-        }
+        let machine_link = |name: &str| {
+            let name = escape(name);
+            match &pages_url {
+                Some(url) => format!(
+                    "<a href=\"{url}/machines/{name}\" style=\"color:{BLUE_TEXT};text-decoration:none;\">{name}</a>"
+                ),
+                None => name,
+            }
+        };
+        let date = now.strftime("%-d %B %Y");
+        let (eyebrow, dateline) = match (owner, self.attention.len()) {
+            (Some(_), 1) => ("Your machine", date.to_string()),
+            (Some(_), _) => ("Your machines", date.to_string()),
+            (None, _) => ("Review for the admins", format!("daily review, {date}")),
+        };
         let mut html = format!(
             "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <meta name=\"color-scheme\" content=\"light\"><title>Posture review</title></head>\n\
-         <body style=\"margin:0;padding:0;background:#f1f5f9;\">\n\
-         <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#f1f5f9;\">\
-         <tr><td align=\"center\" style=\"padding:28px 12px;\">\n\
-         <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
-         style=\"max-width:640px;font-family:{FONT};color:#0f172a;\">\n\
-         <tr><td style=\"padding:0 4px 4px;font-size:22px;font-weight:700;\">Posture\
-         <span style=\"font-weight:400;color:{MUTED};\"> / {}</span></td></tr>\n\
-         <tr><td style=\"padding:0 4px 22px;font-size:15px;color:{MUTED};\">{}.</td></tr>\n",
-            now.strftime("%Y-%m-%d"),
-            summary.join(", ")
-        );
-        if owner.is_some() {
-            let _ = writeln!(
-                html,
-                "<tr><td style=\"padding:0 4px 18px;font-size:14px;color:{MUTED};\">A daily reminder from the posture \
-             checks of the company machines: it stops once your machines are back in order.</td></tr>"
-            );
-        }
-        for (machine, findings) in attention {
-            let name = match &pages_url {
-                Some(url) => format!(
-                    "<a href=\"{url}/machines/{0}\" style=\"color:{PRIMARY};text-decoration:none;\">{0}</a>",
-                    escape(&machine.name)
-                ),
-                None => escape(&machine.name),
-            };
-            let _ = write!(
-                html,
-                "<tr><td style=\"padding:0 0 12px;\">\
+             <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+             <meta name=\"color-scheme\" content=\"light\"><title>Posture</title></head>\n\
+             <body style=\"margin:0;padding:0;background:#E7E8EA;\">\n\
+             <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#E7E8EA;\">\
+             <tr><td align=\"center\" style=\"padding:24px 12px 40px;\">\n\
              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
-             style=\"background:#ffffff;border:1px solid {BORDER};border-left:4px solid {DANGER};border-radius:8px;\">\
-             <tr><td style=\"padding:14px 18px;\">\n\
-             <div style=\"font-size:17px;font-weight:600;\">{name}\
-             <span style=\"font-size:13px;font-weight:400;color:{MUTED};\">&nbsp;&nbsp;{}</span></div>\n\
-             <ul style=\"margin:8px 0 0;padding-left:20px;font-size:14px;line-height:1.55;\">\n",
-                if owner.is_some() {
-                    String::new()
-                } else {
-                    escape(&machine.owner)
-                }
-            );
-            for finding in findings {
-                let remedy = match (owner, finding.remedy()) {
-                    (Some(_), Some(remedy)) => format!(
-                        "<div style=\"margin:2px 0 6px;font-size:13px;color:{MUTED};\">To do: {}</div>",
-                        escape(remedy)
+             style=\"max-width:600px;font-family:{FONT};font-size:15px;line-height:1.5;color:{DARK};\">\n\
+             <tr><td style=\"background:{DARK};color:#F4F3F4;padding:28px 32px 32px;border-radius:20px 20px 0 0;\">\n\
+             <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr>\
+             <td style=\"font-size:18px;font-weight:600;color:#F4F3F4;\"><span style=\"font-family:{MONO};color:{MARK};\">\
+             {{ }}</span> Posture</td>\
+             <td align=\"right\" style=\"font-family:{MONO};font-size:12px;color:#8A9096;\">{dateline}</td></tr></table>\n\
+             <div style=\"margin-top:20px;font-size:12px;font-weight:600;letter-spacing:2px;text-transform:uppercase;\
+             color:#FF6835;\">{eyebrow}</div>\n\
+             <div style=\"margin-top:8px;font-size:30px;line-height:1.15;font-weight:600;color:#F4F3F4;\">{}</div>\n",
+            escape(&self.headline())
+        );
+        match (owner, self.attention.as_slice()) {
+            // the reminder of one machine: what to fix against what passes
+            (Some(_), [one]) => {
+                let fix = one.findings.len();
+                let share = (fix * 100 / (fix + one.passing).max(1)).clamp(8, 100);
+                let passing = match one.passing {
+                    0 => String::new(),
+                    _ => format!(
+                        "<td width=\"4\" style=\"width:4px;\"></td><td width=\"{}%\" style=\"height:10px;\
+                         background:{BLUE};border-radius:999px;font-size:0;line-height:0;\">&nbsp;</td>",
+                        100 - share
                     ),
-                    _ => String::new(),
                 };
-                let _ = writeln!(html, "<li>{}{remedy}</li>", escape(&finding.to_string()));
+                let _ = write!(
+                    html,
+                    "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
+                     style=\"margin-top:20px;\"><tr><td width=\"{share}%\" style=\"height:10px;background:#FF6835;\
+                     border-radius:999px;font-size:0;line-height:0;\">&nbsp;</td>{passing}</tr></table>\n\
+                     <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
+                     style=\"margin-top:8px;font-size:13px;\"><tr><td style=\"color:#FF6835;\">{fix} to fix</td>\
+                     <td align=\"right\" style=\"color:#B8BEC4;\">{} passing</td></tr></table>\n",
+                    one.passing
+                );
             }
-            html.push_str("</ul></td></tr></table></td></tr>\n");
+            (Some(_), _) => {}
+            (None, _) => {
+                html.push_str(
+                    "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
+                     style=\"margin-top:20px;\"><tr>",
+                );
+                for (i, (count, label)) in self.numbers().into_iter().enumerate() {
+                    let rule = if count > 0 && i < 2 { "#FF6835" } else { "#7FA2F0" };
+                    let gap = if i > 0 { "padding-left:16px;" } else { "" };
+                    let _ = write!(
+                        html,
+                        "<td width=\"33%\" valign=\"top\" style=\"{gap}\"><div style=\"border-top:2px solid {rule};\
+                         padding-top:10px;font-size:28px;line-height:1.1;color:#F4F3F4;\">{count}</div>\
+                         <div style=\"font-size:13px;color:#B8BEC4;\">{label}</div></td>"
+                    );
+                }
+                html.push_str("</tr></table>\n");
+            }
+        }
+        let _ = writeln!(
+            html,
+            "</td></tr>\n<tr><td style=\"background:{CARD};padding:8px 32px 32px;border-radius:0 0 20px 20px;\">"
+        );
+        for attention in &self.attention {
+            let since = |finding: &Finding| match finding {
+                Finding::Check { since, .. } | Finding::Silent { since } => for_how_long(*since, now),
+                _ => String::new(),
+            };
+            match owner {
+                // a block per finding, with what to do
+                Some(_) => {
+                    if self.attention.len() > 1 {
+                        let _ = writeln!(
+                            html,
+                            "<div style=\"padding-top:22px;font-family:{MONO};font-size:16px;font-weight:600;\">{}\
+                             </div>",
+                            machine_link(&attention.machine.name)
+                        );
+                    }
+                    for finding in &attention.findings {
+                        let (title, lasting, detail) = match finding {
+                            Finding::Check {
+                                name, detail, status, ..
+                            } => (
+                                format!(
+                                    "<span style=\"font-family:{MONO};font-size:17px;font-weight:600;\">{}</span>",
+                                    escape(&line(name))
+                                ),
+                                match status {
+                                    Status::Unknown => format!("could not run for {}", since(finding)),
+                                    _ => format!("for {}", since(finding)),
+                                },
+                                escape(&line(detail)),
+                            ),
+                            Finding::Silent { .. } => (
+                                "No report".to_string(),
+                                format!("silent for {}", since(finding)),
+                                String::new(),
+                            ),
+                            Finding::Never => ("Never reported".to_string(), String::new(), String::new()),
+                            Finding::Future { at } => (
+                                "Clock ahead".to_string(),
+                                String::new(),
+                                format!("A report stamped {} UTC.", at.strftime("%Y-%m-%d %H:%M")),
+                            ),
+                            Finding::Unreadable { .. } => continue,
+                        };
+                        let pill = match lasting.is_empty() {
+                            true => String::new(),
+                            false => format!(
+                                "<span style=\"display:inline-block;background:{ORANGE};color:{CARD};\
+                                 border-radius:999px;padding:3px 12px;font-size:12px;font-weight:600;\
+                                 white-space:nowrap;\">{lasting}</span>"
+                            ),
+                        };
+                        let _ = writeln!(
+                            html,
+                            "<div style=\"padding:22px 0;border-bottom:1px solid {DIVIDER};\">\
+                             <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr>\
+                             <td style=\"font-size:19px;font-weight:600;\">{title}</td>\
+                             <td align=\"right\" valign=\"middle\">{pill}</td></tr></table>"
+                        );
+                        if !detail.is_empty() {
+                            let _ = writeln!(html, "<div style=\"margin-top:10px;color:{SECONDARY};\">{detail}</div>");
+                        }
+                        match (finding.remedy(), finding) {
+                            (Some(command), Finding::Check { name, .. }) if command.starts_with("sudo ") => {
+                                let _ = writeln!(
+                                    html,
+                                    "<div style=\"margin-top:12px;background:#0B0F12;color:#F4F3F4;border-radius:12px;\
+                                     padding:14px 16px;font-family:{MONO};font-size:13px;\">\
+                                     <div style=\"color:#8A9096;\"># {}</div><span style=\"color:#7FA2F0;\">$</span> {}\
+                                     </div>",
+                                    escape(&line(name)),
+                                    escape(command)
+                                );
+                            }
+                            (Some(remedy), _) => {
+                                let _ = writeln!(
+                                    html,
+                                    "<div style=\"margin-top:10px;font-size:14px;\">To do: {}</div>",
+                                    escape(remedy)
+                                );
+                            }
+                            (None, _) => {}
+                        }
+                        html.push_str("</div>\n");
+                    }
+                }
+                // a block per machine, one line per finding
+                None => {
+                    let silent = attention.findings.iter().find_map(|finding| match finding {
+                        Finding::Silent { since } => Some(format!("silent for {}", for_how_long(*since, now))),
+                        Finding::Never => Some("never reported".to_string()),
+                        _ => None,
+                    });
+                    let last = match (silent, attention.latest) {
+                        (Some(silent), _) => format!("<span style=\"color:{ORANGE};\">{silent}</span>"),
+                        (None, Some(latest)) => format!("{} ago", for_how_long(latest, now)),
+                        (None, None) => String::new(),
+                    };
+                    let _ = writeln!(
+                        html,
+                        "<div style=\"padding:16px 0;border-bottom:1px solid {DIVIDER};\">\
+                         <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr>\
+                         <td><span style=\"font-family:{MONO};font-size:16px;font-weight:600;\">{}</span> \
+                         <span style=\"font-size:13px;color:{MUTED};\">{}</span></td>\
+                         <td align=\"right\" style=\"font-size:13px;color:{MUTED};white-space:nowrap;\">{last}</td>\
+                         </tr></table>",
+                        machine_link(&attention.machine.name),
+                        escape(&attention.machine.owner)
+                    );
+                    for finding in &attention.findings {
+                        let (name, lasting, detail) = match finding {
+                            Finding::Check {
+                                name, status, detail, ..
+                            } => (
+                                escape(&line(name)),
+                                match status {
+                                    Status::Unknown => format!("no run {}", short(since(finding))),
+                                    _ => short(since(finding)),
+                                },
+                                escape(&line(detail)),
+                            ),
+                            Finding::Silent { .. } | Finding::Never => continue,
+                            Finding::Future { at } => (
+                                "clock ahead".to_string(),
+                                String::new(),
+                                format!("a report stamped {} UTC", at.strftime("%Y-%m-%d %H:%M")),
+                            ),
+                            Finding::Unreadable { path, error } => (
+                                "unreadable report".to_string(),
+                                String::new(),
+                                format!("{}: {}", escape(&path.display().to_string()), escape(&line(error))),
+                            ),
+                        };
+                        let _ = writeln!(
+                            html,
+                            "<div style=\"margin-top:8px;font-size:13px;color:{SECONDARY};\">\
+                             <span style=\"display:inline-block;background:#F4F3F4;border:1px solid {DIVIDER};\
+                             border-radius:8px;padding:1px 8px;font-family:{MONO};font-size:12px;color:{DARK};\">\
+                             {name} <span style=\"color:{ORANGE};font-weight:600;\">{lasting}</span></span> \
+                             {detail}</div>"
+                        );
+                    }
+                    html.push_str("</div>\n");
+                }
+            }
         }
         if !pending.is_empty() {
             let _ = write!(
                 html,
-                "<tr><td style=\"padding:14px 4px 4px;font-size:17px;font-weight:600;\">Waiting for approval</td></tr>\n\
-             <tr><td style=\"padding:0 4px 10px;font-size:13px;color:{MUTED};\">Anyone can send a report under any \
-             hostname: before approving, the hash must match what <code>optionfactory-posture id</code> prints on the \
-             machine itself.</td></tr>\n\
-             <tr><td style=\"padding:0 0 12px;\">\
-             <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
-             style=\"background:#ffffff;border:1px solid {BORDER};border-left:4px solid {WARNING};border-radius:8px;\
-             font-size:14px;\">\n"
+                "<div style=\"padding-top:20px;font-size:12px;font-weight:600;letter-spacing:2px;\
+                 text-transform:uppercase;color:{BLUE};\">Waiting for approval</div>\n\
+                 <div style=\"margin-top:6px;font-size:13px;color:{SECONDARY};\">Anyone can send a report under any \
+                 hostname: before approving, the hash must match what <code style=\"font-family:{MONO};\">\
+                 optionfactory-posture id</code> prints on the machine itself.</div>\n"
             );
             for (hash, machine, last_seen) in pending {
                 let _ = writeln!(
                     html,
-                    "<tr><td style=\"padding:10px 18px;border-bottom:1px solid #e2e8f0;\">\
-                 <div style=\"font-weight:600;\">{}</div>\
-                 <div style=\"font-size:13px;color:{MUTED};\">first seen {}, last seen {}, token \
-                 <code style=\"color:#0f172a;\">{}</code></div></td></tr>",
+                    "<div style=\"margin-top:6px;font-family:{MONO};font-size:13px;\">{} \
+                     <span style=\"color:{MUTED};\">first seen {}, last seen {}, token {}</span></div>",
                     escape(&machine.hostname),
                     machine.first_seen.strftime("%Y-%m-%d %H:%M"),
                     last_seen.strftime("%Y-%m-%d %H:%M"),
                     escape(&hash[..8])
                 );
             }
-            html.push_str("</table></td></tr>\n");
         }
         if let Some(url) = &pages_url {
-            let (href, label) = match owner {
-                Some(owner) => (format!("{url}/people/{}", url_encode(owner)), "Open your machines"),
-                None => (url.clone(), "Open the posture pages"),
+            let (href, label, note) = match owner {
+                Some(owner) => (
+                    format!("{url}/people/{}", url_encode(owner)),
+                    "Open your machines",
+                    "The next hourly report clears what you fixed.",
+                ),
+                None => (url.clone(), "Open Posture", ""),
             };
             let _ = writeln!(
                 html,
-                "<tr><td style=\"padding:14px 4px 0;\"><a href=\"{href}\" style=\"display:inline-block;padding:9px 18px;\
-             background:{PRIMARY};color:#ffffff;border-radius:6px;font-size:14px;font-weight:600;\
-             text-decoration:none;\">{label}</a></td></tr>"
+                "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-top:24px;\"><tr>\
+                 <td style=\"background:{BLUE};border-radius:12px;\"><a href=\"{href}\" style=\"display:inline-block;\
+                 padding:12px 22px;color:{CARD};font-size:15px;font-weight:600;text-decoration:none;\">{label}</a></td>\
+                 <td style=\"padding-left:16px;font-size:13px;color:{MUTED};\">{note}</td></tr></table>"
             );
         }
+        let footer = match owner {
+            Some(_) => {
+                "A daily reminder: it stops once your machines are back in order. Posture measures the machine, not the \
+                 work done on it: how it is set up, never files, sites or applications. Times are UTC."
+            }
+            None => "Each owner of a machine needing attention gets a reminder of their own. Times are UTC.",
+        };
         let _ = write!(
             html,
-            "<tr><td style=\"padding:18px 4px 0;font-size:12px;color:{MUTED};\">Times are UTC.</td></tr>\n\
-         </table></td></tr></table>\n</body></html>\n"
+            "</td></tr>\n<tr><td style=\"padding:16px 8px 0;font-size:12px;color:{SECONDARY};\">{footer}</td></tr>\n\
+             </table></td></tr></table>\n</body></html>\n"
         );
         html
     }
+}
+
+/// `12 d` for `12 days`, where a chip has room for little.
+fn short(lasting: String) -> String {
+    lasting.replace(" days", " d")
 }
 
 /// A machine as the review sees it.
@@ -540,21 +827,28 @@ mod tests {
             first_seen: "2026-11-19T10:00:00Z".parse().unwrap(),
         };
         let review = Review {
-            attention: vec![(
-                &machines[0],
-                vec![Finding::Check {
-                    name: "firewall".to_string(),
+            machines: &machines,
+            attention: vec![Attention {
+                machine: &machines[0],
+                findings: vec![Finding::Check {
+                    name: "fire<i>wall".to_string(),
                     status: Status::Fail,
                     since: "2026-11-19T10:00:00Z".parse().unwrap(),
                     detail: "<b>off</b>".to_string(),
                 }],
-            )],
+                latest: None,
+                passing: 0,
+            }],
             pending: vec![("b".repeat(64), pending, "2026-11-19T11:00:00Z".parse().unwrap())],
             owner: None,
             now: "2026-11-20T08:00:00Z".parse().unwrap(),
         };
+        let reminder = review.of_owner("mario.rossi@optionfactory.net");
+        for html in [review.html(Some("https://posture.example")), reminder.html(None)] {
+            assert!(!html.contains("<img") && !html.contains("<b>") && !html.contains("<i>"));
+            assert!(html.contains("&lt;b&gt;off&lt;/b&gt;"));
+        }
         let html = review.html(Some("https://posture.example"));
-        assert!(!html.contains("<img") && !html.contains("<b>"));
         assert!(html.contains("&lt;img src=x&gt;") && html.contains("https://posture.example/machines/kup"));
     }
 
@@ -571,10 +865,11 @@ mod tests {
             first_seen: "2026-11-19T10:00:00Z".parse().unwrap(),
         };
         let review = Review {
+            machines: &machines,
             attention: vec![
-                (
-                    &machines[0],
-                    vec![
+                Attention {
+                    machine: &machines[0],
+                    findings: vec![
                         Finding::Check {
                             name: "firewall".to_string(),
                             status: Status::Fail,
@@ -586,8 +881,15 @@ mod tests {
                             error: "eof".to_string(),
                         },
                     ],
-                ),
-                (&machines[1], vec![Finding::Never]),
+                    latest: Some("2026-11-20T07:00:00Z".parse().unwrap()),
+                    passing: 1,
+                },
+                Attention {
+                    machine: &machines[1],
+                    findings: vec![Finding::Never],
+                    latest: None,
+                    passing: 0,
+                },
             ],
             pending: vec![("b".repeat(64), pending, "2026-11-19T11:00:00Z".parse().unwrap())],
             owner: None,
@@ -604,7 +906,7 @@ mod tests {
             "kup: firewall failing since 2026-11-19T10:00:00Z: inactive\n  to do: sudo ufw enable\n"
         );
         let html = mario.html(Some("https://posture.example/"));
-        assert!(html.contains("1 of your machines needs attention") && !html.contains("newbox"));
+        assert!(html.contains("kup has 1 check to fix") && !html.contains("newbox"));
         assert_eq!(
             mario.link("https://posture.example/"),
             "https://posture.example/people/mario.rossi%40optionfactory.net"

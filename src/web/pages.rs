@@ -1654,7 +1654,7 @@ fn status_class(status: Status) -> &'static str {
     }
 }
 
-fn for_how_long(since: Timestamp, now: Timestamp) -> String {
+pub(crate) fn for_how_long(since: Timestamp, now: Timestamp) -> String {
     let minutes = now.duration_since(since).as_secs().max(0) / 60;
     match minutes {
         ..1 => "less than a minute".to_string(),
