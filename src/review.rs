@@ -74,7 +74,7 @@ impl fmt::Display for Finding {
 
 /// What a machine sent, as one line: control characters, and the line separators and the direction marks that would
 /// move or hide the rest of the line, become spaces.
-fn line(text: &str) -> String {
+pub(crate) fn line(text: &str) -> String {
     let invisible = |c: char| {
         c.is_control()
             || matches!(c, '\u{2028}' | '\u{2029}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
@@ -89,7 +89,7 @@ impl Finding {
             Finding::Check {
                 status: Status::Unknown,
                 ..
-            } => Some("the check could not run: ask IT"),
+            } => Some(COULD_NOT_RUN),
             Finding::Check { name, .. } => remedy(name),
             Finding::Silent { .. } | Finding::Never => {
                 Some("switch the machine on and connect it to the network; if it is on, ask IT")
@@ -104,6 +104,9 @@ impl Finding {
         !matches!(self, Finding::Unreadable { .. })
     }
 }
+
+/// What the owner of a machine can do about a check that could not run, whichever it is.
+pub const COULD_NOT_RUN: &str = "the check could not run: ask IT";
 
 /// What the owner of a machine can do about a failing check, in the words of the table of the checks in internal-infra
 /// (`docs/posture.md`); what needs IT says so.

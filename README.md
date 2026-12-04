@@ -4,10 +4,12 @@
 firewall on, the updates installed, the screen locking) and never what anyone does with it: no files, documents, sites,
 applications or messages. The only trace of use is that each report shows the machine was on at that hour.
 
-Security posture of optionfactory's developer workstations, for ISO/IEC 27001. One static binary with six commands:
+Security posture of optionfactory's developer workstations, for ISO/IEC 27001. One static binary with seven commands:
 
 - `report`, on every workstation (hourly systemd timer, as root): runs the checks, queues the report and sends the
   queue to the collector.
+- `status`, on a workstation (with `sudo`): runs the same checks now and prints them for the person at the machine;
+  sends and saves nothing.
 - `collect`, on the server: stores the reports of the approved machines, records the unknown ones as pending,
   summarizes the reports after thirty days and, with a Google login, serves the reports as pages to a list of admins
   and, for their own machines, to the owners.
@@ -76,6 +78,19 @@ It also lists the TCP ports listening on the network (`/proc/net/tcp` and `tcp6`
 whether on every address of the machine or on one; never the address, which would tell the networks it is on, nor the
 process. Check details name packages (`security-updates`, at most 10) and partitions, but of the mount points only the
 system ones (`/`, `/home`, `/boot`, ...): any other is `elsewhere`, since it may hold a user name or a volume label.
+
+## Status
+
+```bash
+sudo optionfactory-posture status
+```
+
+For the person at the machine: it runs the same checks as `report`, now, and prints a line with the hostname and how
+many checks are to fix and how many pass, then each check not passing (failing, or could not run) with its detail and
+what to do, then the names of the passing ones. It queues, sends and writes nothing, and reads only what the checks
+read; there is no history on the machine, so it tells neither for how long a check has failed nor its grace. Without
+root it refuses with one line saying to run it with `sudo`. It exits with success whenever the checks could run,
+whatever their outcome. Details stay on their line: control characters become spaces.
 
 ## Machines
 

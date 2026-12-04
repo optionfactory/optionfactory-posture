@@ -5,6 +5,7 @@ mod machines;
 mod mail;
 mod report;
 mod review;
+mod status;
 mod web;
 
 use clap::{Parser, Subcommand};
@@ -34,6 +35,9 @@ enum Command {
         #[arg(long)]
         print: bool,
     },
+    /// Runs the checks on this machine now and prints them, for the person at it; nothing is queued, sent or saved.
+    /// Needs root, as the checks do.
+    Status,
     /// Stores the reports POSTed through nginx under the name of the machine whose token they carry, and summarizes them
     /// after thirty days.
     Collect {
@@ -99,6 +103,7 @@ fn main() -> ExitCode {
                     .map_err(|e| e.to_string()),
             }
         }
+        Command::Status => status::status(),
         Command::Collect { config } => collect::collect(&config),
         Command::Mail { config } => mail::send(&config),
         Command::Review {

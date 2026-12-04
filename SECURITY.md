@@ -65,6 +65,9 @@ login, SSH certificates, the logs of the central services) live elsewhere.
   collector would refuse, are dropped from the queue. The agent sends only over HTTPS, checking the certificate against
   the public roots built into the binary: on any network, a spoofed DNS answer for the collector's name cannot make it
   send the reports or the token elsewhere.
+- **`status`, for the person at the machine**: run with `sudo`, it takes the same checks and prints them in the
+  terminal; it queues, sends and writes nothing, and does not read the token or the queue. Details stay on their line:
+  control characters become spaces.
 
 ## The collector: `optionfactory-posture collect`
 
