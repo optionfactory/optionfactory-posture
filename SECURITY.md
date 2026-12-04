@@ -161,6 +161,8 @@ collects and why.
 ## Known limits
 
 - Whoever has root on a workstation decides what its reports say.
+- `disk-tang` passes for a disk bound to any Tang server, not only the office's; the server is visible in the detail
+  of the check.
 - The reverse proxy sees tokens, session cookies and reports in clear, and the binary trusts any public certificate
   authority for the names it connects to; the ID token of the login is trusted for coming straight from Google, not
   for its signature.

@@ -19,7 +19,7 @@ pub fn about(check: &str) -> Option<&'static str> {
     Some(match check {
         "disk-encryption" => "every fixed disk is encrypted with LUKS2, except the EFI system partition and /boot",
         "disk-recovery-keyslot" => "every LUKS2 device has a recovery passphrase besides Clevis",
-        "disk-tang" => "every LUKS2 device is bound to the Tang server of the office",
+        "disk-tang" => "every LUKS2 device is bound to a Tang server",
         "os" => "the system is a supported release",
         "reboot-pending" => "no reboot has been pending for more than 7 days",
         "security-updates" => "no security update is waiting to be installed",

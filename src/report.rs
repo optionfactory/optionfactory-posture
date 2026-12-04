@@ -79,9 +79,9 @@ impl Report {
         })
     }
 
-    pub fn take(tang_url: &str) -> Report {
+    pub fn take() -> Report {
         let os = checks::os::Os::read();
-        let mut all = checks::disk::checks(tang_url);
+        let mut all = checks::disk::checks();
         for (name, outcome) in [
             ("os", os.check()),
             ("reboot-pending", checks::reboot::check()),

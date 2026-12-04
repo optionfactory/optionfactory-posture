@@ -27,9 +27,6 @@ enum Command {
         /// URL the reports are POSTed to.
         #[arg(long, env = "POSTURE_COLLECTOR", required_unless_present = "print")]
         collector: Option<String>,
-        /// Tang server the LUKS devices must be bound to.
-        #[arg(long, env = "POSTURE_TANG_URL")]
-        tang_url: String,
         /// Holds the token of this machine and the queue of the reports not sent yet.
         #[arg(long, env = "POSTURE_STATE", default_value = "/var/lib/optionfactory-posture")]
         state: PathBuf,
@@ -91,11 +88,10 @@ fn main() -> ExitCode {
     let outcome = match Cli::parse().command {
         Command::Report {
             collector,
-            tang_url,
             state,
             print,
         } => {
-            let report = report::Report::take(&tang_url);
+            let report = report::Report::take();
             match collector {
                 Some(collector) if !print => delivery::queue_and_send(report, &state, &collector),
                 _ => serde_json::to_string_pretty(&report)

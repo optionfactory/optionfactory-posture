@@ -18,7 +18,8 @@ Security posture of optionfactory's developer workstations, for ISO/IEC 27001. O
 - `id`, on a workstation: its name and the hash of its token.
 
 The package, with its hourly systemd timer, is in [linux-packages](https://github.com/optionfactory/linux-packages). It
-runs only once `/etc/optionfactory-posture/config` exists, setting `POSTURE_COLLECTOR` and `POSTURE_TANG_URL`.
+runs only once `/etc/optionfactory-posture/config` exists, setting `POSTURE_COLLECTOR`; a `POSTURE_TANG_URL` left in
+that file is ignored.
 
 This README describes the tool. How optionfactory runs it (where the collector is, how a machine is approved, when the
 review is read) is in the `internal-infra` repository.
@@ -31,7 +32,7 @@ Threat model, data protection and how to report a vulnerability: [SECURITY.md](S
 | --- | --- |
 | `disk-encryption` | on every fixed disk (not USB, not removable) anything with a signature (filesystem, swap, LVM, RAID) is LUKS2 or sits on it; only the EFI system partition and `/boot` may stay in the clear |
 | `disk-recovery-keyslot` | every LUKS2 device has a keyslot not used by Clevis (the recovery passphrase) |
-| `disk-tang` | `clevis luks list` shows, on every LUKS2 device, a `tang` binding to `--tang-url` |
+| `disk-tang` | `clevis luks list` shows, on every LUKS2 device, a `tang` binding, to any server (the detail names it) |
 | `os` | Linux Mint 22.x, Ubuntu 24.04 or 26.04, Debian 13 |
 | `reboot-pending` | no `/var/run/reboot-required`, or younger than 7 days |
 | `security-updates` | `apt-get -s dist-upgrade` installs nothing from a security suite (the detail names at most 10 packages) |
@@ -53,17 +54,17 @@ and counts as failing.
 ## Report
 
 ```bash
-optionfactory-posture report --print --tang-url http://tang.office.opfa.net    # prints the report, sends nothing
+optionfactory-posture report --print    # prints the report, sends nothing
 ```
 
-`--collector` (HTTPS only), `--tang-url` and `--state` (default `/var/lib/optionfactory-posture`, with the token of
-the machine and the queue of the reports not sent yet) also come from `POSTURE_COLLECTOR`, `POSTURE_TANG_URL` and
-`POSTURE_STATE`. Reports wait in the queue while the collector is unreachable or the machine is not approved yet, and
-go out oldest first at the next run; a failed sending is a warning, not a failed run. The agent keeps a report the
-collector refuses with 401 (a machine not approved yet) or 5xx, and drops one refused with 400 or 413 (a fault of the
-report, which would block the queue forever). It follows no redirect: a 3xx keeps the report in the queue, like any
-answer other than a 2xx, a 400 or a 413. The queue is readable only by root (directory 0700, reports 0600), and reports older than thirty days, which the
-collector would refuse, are dropped from it.
+`--collector` (HTTPS only) and `--state` (default `/var/lib/optionfactory-posture`, with the token of the machine and
+the queue of the reports not sent yet) also come from `POSTURE_COLLECTOR` and `POSTURE_STATE`. Reports wait in the queue
+while the collector is unreachable or the machine is not approved yet, and go out oldest first at the next run; a failed
+sending is a warning, not a failed run. The agent keeps a report the collector refuses with 401 (a machine not approved
+yet) or 5xx, and drops one refused with 400 or 413 (a fault of the report, which would block the queue forever). It
+follows no redirect: a 3xx keeps the report in the queue, like any answer other than a 2xx, a 400 or a 413. The queue is
+readable only by root (directory 0700, reports 0600), and reports older than thirty days, which the collector would
+refuse, are dropped from it.
 
 The report describes the machine, never the person using it: no files, sites, applications, sessions or VPN state.
 Besides the checks it carries the hardware, without serial numbers: manufacturer, model, board and BIOS from the

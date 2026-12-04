@@ -11,7 +11,7 @@ const ESP_PARTITION_TYPES: [&str; 2] = ["c12a7328-f81f-11d2-ba4b-00a0c93ec93b", 
 
 /// Every fixed disk, not only the one holding `/`: a second data disk, a swap partition or an old installation on
 /// another drive leak as much as an unencrypted root.
-pub fn checks(tang_url: &str) -> Vec<Check> {
+pub fn checks() -> Vec<Check> {
     let devices = stdout_of(
         "lsblk",
         &["-J", "-o", "NAME,PATH,TYPE,FSTYPE,FSVER,RM,TRAN,PARTTYPE,MOUNTPOINTS"],
@@ -53,7 +53,7 @@ pub fn checks(tang_url: &str) -> Vec<Check> {
     let tang = luks
         .iter()
         .map(|device| match stdout_of("clevis", &["luks", "list", "-d", device]) {
-            Ok(bindings) => tang_binding(device, &bindings, tang_url),
+            Ok(bindings) => tang_binding(device, &bindings),
             Err(e) => Check::new(TANG, Status::Unknown, e),
         });
     let tang = combined(TANG, tang.collect());
@@ -177,22 +177,21 @@ fn recovery_keyslot(device: &str, metadata: &str) -> Check {
     }
 }
 
-/// `clevis luks list` prints one binding per line: `1: tang '{"url":"http://tang.example"}'`.
-fn tang_binding(device: &str, bindings: &str, tang_url: &str) -> Check {
+/// `clevis luks list` prints one binding per line: `1: tang '{"url":"http://tang.example"}'`. Any Tang server will do:
+/// the detail names it.
+fn tang_binding(device: &str, bindings: &str) -> Check {
     let bound = bindings.lines().any(|line| {
         let config = line
             .split_once(": tang '")
             .and_then(|(_, rest)| rest.strip_suffix('\''));
         config
             .and_then(|config| serde_json::from_str::<serde_json::Value>(config).ok())
-            .is_some_and(|config| {
-                config["url"].as_str().map(|url| url.trim_end_matches('/')) == Some(tang_url.trim_end_matches('/'))
-            })
+            .is_some_and(|config| config["url"].is_string())
     });
     let detail = format!("{device}: {}", bindings.trim().replace('\n', "; "));
     match bound {
         true => Check::new(TANG, Status::Pass, detail),
-        false => Check::new(TANG, Status::Fail, format!("no binding to {tang_url}; {detail}")),
+        false => Check::new(TANG, Status::Fail, format!("no tang binding; {detail}")),
     }
 }
 
@@ -245,19 +244,11 @@ mod tests {
     }
 
     #[test]
-    fn tang_binding_must_point_to_our_server() {
-        let bindings = "1: tang '{\"url\":\"http://tang.office.opfa.net\"}'\n";
-        assert_eq!(
-            tang_binding("/dev/x", bindings, "http://tang.office.opfa.net").status,
-            Status::Pass
-        );
-        assert_eq!(
-            tang_binding("/dev/x", bindings, "http://tang.elsewhere").status,
-            Status::Fail
-        );
-        assert_eq!(
-            tang_binding("/dev/x", "", "http://tang.office.opfa.net").status,
-            Status::Fail
-        );
+    fn a_tang_binding_to_any_server_passes_and_is_named() {
+        let elsewhere = tang_binding("/dev/x", "1: tang '{\"url\":\"http://tang.elsewhere\"}'\n");
+        assert_eq!(elsewhere.status, Status::Pass);
+        assert!(elsewhere.detail.contains("http://tang.elsewhere"));
+        assert_eq!(tang_binding("/dev/x", "1: tpm2 '{}'\n").status, Status::Fail);
+        assert_eq!(tang_binding("/dev/x", "").status, Status::Fail);
     }
 }
