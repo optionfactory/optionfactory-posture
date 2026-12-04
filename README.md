@@ -160,6 +160,10 @@ also serves:
 - `/machines/<name>`: what needs attention and what to do, the latest report in full (the checks not passing first),
   the hardware, the listening ports, the reports of the last thirty days and the daily summaries.
 
+The pages load nothing from another site: the stylesheet, the favicon and the fonts (Space Grotesk, Plus Jakarta Sans
+and JetBrains Mono, the latin `woff2` files under the SIL Open Font License, `src/web/fonts/OFL.txt`) are built into
+the binary and served by the collector, and they run no script.
+
 The emails in `admins` (one per line, read again at every request) read every page. The owners of the machines on the
 list read only `/` and `/people/<owner>`, both with their own machines, and `/machines/<name>` of those machines; the
 other pages, and the machines of others, are not found for them. Sessions last 12 hours and end when the

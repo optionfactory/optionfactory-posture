@@ -135,8 +135,8 @@ fn metrics(body: &mut String, cards: &[Card]) {
         };
         let _ = write!(
             body,
-            "{open} class=\"{}\"><span>{}</span><strong>{}</strong>{close}",
-            card.class, card.label, card.value
+            "{open} class=\"{}\"><strong>{}</strong><span>{}</span>{close}",
+            card.class, card.value, card.label
         );
     }
     body.push_str("</div>");
@@ -322,7 +322,7 @@ fn remedy_html(remedy: Option<&str>) -> String {
 
 fn machine_pill(row: &Row, class: &str) -> String {
     format!(
-        "<a class=\"{class}\" href=\"/machines/{name}\">{name}</a>",
+        "<a class=\"machine {class}\" href=\"/machines/{name}\">{name}</a>",
         name = escape(&row.machine.name)
     )
 }
@@ -432,6 +432,7 @@ pub(super) fn render_overview(web: &Web, viewer: &Viewer, show: Option<&str>) ->
     let rows = rows(web, machines.iter(), now);
 
     let mut body = String::new();
+    heading(&mut body, "Posture", "Machines", "");
     let mut cards = machine_cards(&rows, "/");
     cards.push(Card {
         label: "Waiting for approval",
@@ -512,6 +513,7 @@ pub(super) fn render_people(web: &Web, viewer: &Viewer) -> Result<Option<String>
         .filter(|(_, rows)| rows.iter().any(|row| !row.findings.is_empty()))
         .count();
     let mut body = String::new();
+    heading(&mut body, "Posture", "People", "");
     metrics(
         &mut body,
         &[
@@ -622,6 +624,7 @@ pub(super) fn render_person(
         false => "/".to_string(),
     };
     let mut body = String::new();
+    heading(&mut body, "Person", &escape(owner), "");
     metrics(&mut body, &machine_cards(&rows, &base));
     machines_section(&mut body, &rows, show, &base, now, viewer.admin);
     section(&mut body, "checks", "Checks", CHECKS_INTRO);
@@ -649,6 +652,7 @@ pub(super) fn render_types(web: &Web, viewer: &Viewer) -> Result<Option<String>,
     let rows = rows(web, machines.iter(), now);
 
     let mut body = String::new();
+    heading(&mut body, "Posture", "Types", "");
     let count = |kind: Kind| rows.iter().filter(|row| row.kind == kind).count();
     let cards: Vec<Card> = Kind::ALL
         .into_iter()
@@ -736,6 +740,7 @@ pub(super) fn render_kind(
     people.dedup();
     let base = format!("/types/{}", kind.slug());
     let mut body = String::new();
+    heading(&mut body, "Type", kind.plural(), "");
     let mut cards = machine_cards(&rows, &base);
     cards.push(Card {
         label: "People",
@@ -771,6 +776,7 @@ pub(super) fn render_checks(web: &Web, viewer: &Viewer) -> Result<Option<String>
         .filter(|check| !check.fail.is_empty() || !check.unknown.is_empty())
         .count();
     let mut body = String::new();
+    heading(&mut body, "Posture", "Checks", "");
     metrics(
         &mut body,
         &[
@@ -843,6 +849,7 @@ pub(super) fn render_check(web: &Web, viewer: &Viewer, name: &str) -> Result<Opt
     let within_grace = not_passing.iter().filter(|(_, _, due)| !due).count();
 
     let mut body = String::new();
+    heading(&mut body, "Check", &escape(name), "");
     metrics(
         &mut body,
         &[
@@ -975,6 +982,7 @@ pub(super) fn render_machine(web: &Web, viewer: &Viewer, name: &str) -> Result<O
     let kind = Kind::of(reports.first());
 
     let mut body = String::new();
+    heading(&mut body, "Machine", &escape(&machine.name), "");
     // the types are for the admins
     let kind_link = match viewer.admin {
         true => format!("<a href=\"/types/{kind}\">{kind}</a>", kind = kind.slug()),
@@ -1393,15 +1401,27 @@ pub(crate) fn escape(text: &str) -> String {
     escaped
 }
 
-/// The page around a body: the views in the header for a signed-in admin, and links to the sections of the page.
+/// The head of a page: an eyebrow over the headline, and a line that sums it up. All three are markup.
+fn heading(body: &mut String, eyebrow: &str, headline: &str, summary: &str) {
+    let _ = write!(
+        body,
+        "<div class=\"heading\"><p class=\"eyebrow\">{eyebrow}</p><h1>{headline}</h1>"
+    );
+    if !summary.is_empty() {
+        let _ = write!(body, "<p class=\"summary\">{summary}</p>");
+    }
+    body.push_str("</div>");
+}
+
+/// The page around a body: the views in the header for a signed-in viewer, and links to the sections of the page.
 /// Without a viewer, the page of a message before the login.
 pub(super) fn page(title: &str, view: &str, sections: &[(&str, &str)], viewer: Option<&Viewer>, body: &str) -> String {
-    let title = escape(title);
     let mut html = format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title} · Posture</title>\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{} · Posture</title>\
          <link rel=\"icon\" href=\"/favicon.ico\"><link rel=\"stylesheet\" href=\"/posture.css\"></head><body><header>\
-         <h1><a href=\"/\"><img src=\"/favicon.ico\" alt=\"\">Posture</a><span class=\"page\">/ {title}</span></h1>"
+         <a class=\"brand\" href=\"/\"><img src=\"/favicon.ico\" alt=\"\">Posture</a>",
+        escape(title)
     );
     if let Some(viewer) = viewer {
         html.push_str("<nav class=\"views\">");
@@ -1415,18 +1435,12 @@ pub(super) fn page(title: &str, view: &str, sections: &[(&str, &str)], viewer: O
             false => &[("/", "Machines")],
         };
         for &(href, label) in views {
-            let active = if href == view {
-                " class=\"active\" aria-current=\"page\""
-            } else {
-                ""
-            };
-            let _ = write!(html, "<a href=\"{href}\"{active}>{label}</a>");
+            let current = if href == view { " aria-current=\"page\"" } else { "" };
+            let _ = write!(html, "<a href=\"{href}\"{current}>{label}</a>");
         }
         let _ = write!(
             html,
-            "</nav><a class=\"sign-out\" href=\"/logout\" title=\"Sign out {}\" aria-label=\"Sign out\">\
-             <svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4\"/>\
-             <path d=\"m16 17 5-5-5-5M21 12H9\"/></svg></a>",
+            "</nav><p class=\"meta\">times are UTC · <a href=\"/logout\" title=\"Sign out {}\">sign out</a></p>",
             escape(&viewer.email)
         );
     }
@@ -1437,10 +1451,7 @@ pub(super) fn page(title: &str, view: &str, sections: &[(&str, &str)], viewer: O
         }
         html.push_str("</nav>");
     }
-    let _ = write!(
-        html,
-        "</header><main>{body}<p class=\"note\">Times are UTC.</p></main></body></html>"
-    );
+    let _ = write!(html, "</header><main>{body}</main></body></html>");
     html
 }
 

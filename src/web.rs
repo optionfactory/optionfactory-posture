@@ -21,6 +21,21 @@ const SESSION_COOKIE: &str = "__Host-posture_session";
 /// `__Secure-`: over HTTPS only; it stays under `/oidc`, which `__Host-` would not allow.
 const LOGIN_COOKIE: &str = "__Secure-posture_login";
 const STYLE: &str = include_str!("web/posture.css");
+/// Under the SIL Open Font License, `web/fonts/OFL.txt`.
+const FONTS: [(&str, &[u8]); 3] = [
+    (
+        "/fonts/space-grotesk-latin.woff2",
+        include_bytes!("web/fonts/space-grotesk-latin.woff2"),
+    ),
+    (
+        "/fonts/plus-jakarta-sans-latin.woff2",
+        include_bytes!("web/fonts/plus-jakarta-sans-latin.woff2"),
+    ),
+    (
+        "/fonts/jetbrains-mono-latin.woff2",
+        include_bytes!("web/fonts/jetbrains-mono-latin.woff2"),
+    ),
+];
 const ADMINS_ONLY: &str = "Only the admins see this page.";
 
 /// The Google OAuth client the pages sign in with, and who may read them.
@@ -62,7 +77,23 @@ pub fn pages(reports: PathBuf, machines: PathBuf, login: Login) -> Result<Router
         login,
         key,
     });
-    Ok(Router::new()
+    let mut router = Router::new();
+    for (path, font) in FONTS {
+        router = router.route(
+            path,
+            get(move || async move {
+                (
+                    [
+                        (header::CONTENT_TYPE, "font/woff2"),
+                        (header::CACHE_CONTROL, "max-age=604800"),
+                        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                    ],
+                    font,
+                )
+            }),
+        );
+    }
+    Ok(router
         .route("/", get(overview))
         .route("/machines/{name}", get(machine))
         .route("/people", get(people))
@@ -440,8 +471,8 @@ fn html(status: StatusCode, page: String) -> Response {
         [
             (
                 header::CONTENT_SECURITY_POLICY,
-                "default-src 'none'; style-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; \
-                 form-action 'none'",
+                "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; frame-ancestors 'none'; \
+                 base-uri 'none'; form-action 'none'",
             ),
             (header::CACHE_CONTROL, "no-store"),
             (header::REFERRER_POLICY, "no-referrer"),

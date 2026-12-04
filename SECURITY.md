@@ -122,13 +122,16 @@ collector connects to Google to sign them in.
   memory: a restart signs everyone out. `__Host-` prefix, `HttpOnly`, `Secure`, `SameSite=Lax`. Signing out clears the
   cookie in that browser; a copy of the cookie stays valid until it expires or the collector restarts.
 - **Without a session**: `/login`, `/oidc/callback` (which sends the code to Google with the client secret),
-  `/logout`, `/posture.css` and `/favicon.ico`.
+  `/logout`, `/posture.css`, `/favicon.ico` and the three fonts under `/fonts/`.
 - **Read-only**: the pages only read the reports and the lists; nothing in them changes either, approves a machine or
   reaches a workstation.
 - **Everything from a report is text**: hostnames, check names, details and every other field are escaped, and the
-  pages carry a Content-Security-Policy without scripts or inline styles (only the collector's own stylesheet), with
-  `base-uri` and `form-action` closed, and `X-Content-Type-Options: nosniff`, so a report or a pending machine with
-  markup in it cannot run anything in the reader's browser.
+  pages carry a Content-Security-Policy without scripts or inline styles (only the collector's own stylesheet, images
+  and fonts), with `base-uri` and `form-action` closed, and `X-Content-Type-Options: nosniff`, so a report or a pending
+  machine with markup in it cannot run anything in the reader's browser.
+- **Nothing from elsewhere**: the pages load only what the collector serves. The fonts (Space Grotesk, Plus Jakarta
+  Sans and JetBrains Mono, under the SIL Open Font License, `src/web/fonts/OFL.txt`) are built into the binary like the
+  stylesheet; no page reaches another site, so reading one tells nobody else.
 - **The secret**: the client secret is only in the settings file, readable by the collector's user and root, never in
   the arguments, which other users of the machine can read. `mail` reads the same file.
 
