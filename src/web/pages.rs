@@ -585,7 +585,12 @@ pub(super) fn render_people(web: &Web, viewer: &Viewer) -> Result<Option<String>
         .filter(|(_, rows)| rows.iter().any(|row| !row.findings.is_empty()))
         .count();
     let mut body = String::new();
-    heading(&mut body, "Posture", "People", "");
+    let headline = match attention {
+        0 => "No one has a machine needing attention".to_string(),
+        1 => format!("1 of {} people has a machine needing attention", people.len()),
+        n => format!("{n} of {} people have a machine needing attention", people.len()),
+    };
+    heading(&mut body, "People", &headline, "");
     metrics(
         &mut body,
         &[
@@ -732,7 +737,7 @@ pub(super) fn render_types(web: &Web, viewer: &Viewer) -> Result<Option<String>,
     let rows = rows(web, machines.iter(), now);
 
     let mut body = String::new();
-    heading(&mut body, "Posture", "Types", "");
+    heading(&mut body, "Types", "Machines by type", "");
     let count = |kind: Kind| rows.iter().filter(|row| row.kind == kind).count();
     let cards: Vec<Card> = Kind::ALL
         .into_iter()
@@ -861,7 +866,12 @@ pub(super) fn render_checks(web: &Web, viewer: &Viewer) -> Result<Option<String>
         .filter(|check| !check.fail.is_empty() || !check.unknown.is_empty())
         .count();
     let mut body = String::new();
-    heading(&mut body, "Posture", "Checks", "");
+    let headline = match failing {
+        0 => "Every check passes on every machine".to_string(),
+        1 => format!("1 of {} checks does not pass everywhere", checks.len()),
+        n => format!("{n} of {} checks do not pass everywhere", checks.len()),
+    };
+    heading(&mut body, "Checks", &headline, "");
     metrics(
         &mut body,
         &[
@@ -934,7 +944,21 @@ pub(super) fn render_check(web: &Web, viewer: &Viewer, name: &str) -> Result<Opt
     let within_grace = not_passing.iter().filter(|(_, _, due)| !due).count();
 
     let mut body = String::new();
-    heading(&mut body, "Check", &escape(name), "");
+    let due = not_passing.iter().filter(|(_, _, due)| *due).count();
+    let machines = |count: usize| match count {
+        1 => "1 machine".to_string(),
+        n => format!("{n} machines"),
+    };
+    heading(
+        &mut body,
+        "Check",
+        &format!("<span class=\"check\">{}</span>", escape(name)),
+        &format!(
+            "Not passing on {}, {due} beyond its grace; passing on {}.",
+            machines(not_passing.len()),
+            machines(passing.len())
+        ),
+    );
     metrics(
         &mut body,
         &[

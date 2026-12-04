@@ -680,7 +680,10 @@ p.quiet {
             padding: 0.15rem 0;
             border: 0;
 
+            /* the numbers of a row side by side */
             &.number {
+                display: inline-block;
+                margin-right: 1.5rem;
                 text-align: left;
             }
 
@@ -1028,6 +1031,10 @@ ul.findings {
     margin-top: 0.25rem;
     font-size: 0.8125rem;
     color: var(--text-muted);
+}
+
+.needs>a {
+    margin-right: 0.5rem;
 }
 
 .needs+.needs {
