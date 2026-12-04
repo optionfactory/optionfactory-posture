@@ -437,7 +437,7 @@ p.empty {
     border-top: 1px solid var(--divider);
 }
 
-table {
+.table table {
     width: 100%;
     border-collapse: collapse;
 
@@ -519,6 +519,261 @@ table {
                 color: var(--text-muted);
             }
         }
+    }
+}
+
+/* Filters: pills, the current one filled blue */
+.filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 1.5rem;
+
+    a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 36px;
+        padding: 0 0.875rem;
+        border: 1px solid var(--divider);
+        border-radius: var(--radius-pill);
+        color: var(--ink-secondary);
+
+        @media (max-width: 600px) {
+            min-height: 44px;
+            padding: 0 1rem;
+        }
+
+        &:hover {
+            color: var(--ink);
+            border-color: var(--ink-muted);
+            text-decoration: none;
+        }
+
+        &[aria-current="page"] {
+            color: var(--on-blue);
+            background: var(--blue);
+            border-color: var(--blue);
+        }
+    }
+}
+
+/* Machines by checks: one row per machine, one column per check not passing somewhere, blank where it passes */
+.grid {
+    overflow-x: auto;
+    border-top: 1px solid var(--divider);
+
+    table {
+        width: 100%;
+        border-collapse: collapse;
+    }
+
+    th {
+        padding: 0.75rem 0.375rem;
+        color: var(--text-muted);
+        font-size: 0.6875rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 1px;
+        text-align: left;
+        vertical-align: bottom;
+
+        &:first-child {
+            padding-left: 0;
+        }
+
+        &.check {
+            width: 6rem;
+            min-width: 5rem;
+            text-align: center;
+            font-family: var(--font-mono);
+            font-weight: 500;
+            text-transform: none;
+            letter-spacing: 0;
+
+            a {
+                color: inherit;
+            }
+
+            a:hover {
+                color: var(--ink);
+            }
+        }
+    }
+
+    td {
+        padding: 0.75rem 0.375rem;
+        text-align: center;
+        vertical-align: middle;
+        border-top: 1px solid var(--divider);
+    }
+
+    td.name {
+        padding-left: 0;
+        text-align: left;
+        white-space: nowrap;
+
+        .owner {
+            display: block;
+            font-size: 0.8125rem;
+            color: var(--text-muted);
+
+            a {
+                color: inherit;
+            }
+        }
+    }
+
+    td.last {
+        text-align: left;
+        white-space: nowrap;
+        color: var(--ink-secondary);
+
+        &.silent {
+            color: var(--orange-text);
+        }
+
+        .mark {
+            margin-left: 0.25rem;
+        }
+    }
+
+    tfoot td {
+        font-family: var(--font-title);
+        font-size: 1rem;
+        color: var(--ink-secondary);
+
+        &:first-child {
+            padding-left: 0;
+            text-align: left;
+            font-family: var(--font-text);
+            font-size: 0.875rem;
+        }
+    }
+
+    .mark .check {
+        display: none;
+    }
+
+    /* on a phone, one item per machine: its name and last report, then one mark per check not passing */
+    @media (max-width: 760px) {
+        border-top: 0;
+
+        table,
+        tbody {
+            display: block;
+        }
+
+        thead,
+        tfoot {
+            display: none;
+        }
+
+        tr {
+            position: relative;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: baseline;
+            padding: 1rem 0 0.625rem;
+            border-top: 1px solid var(--divider);
+        }
+
+        td {
+            padding: 0;
+            border: 0;
+            margin: 0 0.375rem 0.375rem 0;
+        }
+
+        td:empty {
+            display: none;
+        }
+
+        td.name {
+            flex: 0 0 100%;
+            margin: 0 0 0.5rem;
+
+            &>a {
+                display: inline-block;
+                max-width: calc(100% - 7.5rem);
+                font-size: 0.9375rem;
+                overflow-wrap: anywhere;
+            }
+
+            .owner {
+                margin-top: 0.25rem;
+                font-size: 0.875rem;
+                color: var(--ink-secondary);
+            }
+        }
+
+        /* the time goes up beside the name, its marks join those of the checks */
+        td.last {
+            display: contents;
+
+            &>:first-child {
+                position: absolute;
+                top: 1.125rem;
+                right: 0;
+                font-size: 0.75rem;
+            }
+
+            .mark {
+                margin: 0 0.375rem 0.375rem 0;
+            }
+        }
+
+        .mark {
+            font-family: var(--font-mono);
+            text-align: left;
+        }
+
+        .mark .check {
+            display: inline;
+        }
+    }
+}
+
+/* The legend of the grid, drawn with the real marks */
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.25rem;
+    margin-top: 1rem;
+    list-style: none;
+    font-size: 0.8125rem;
+    color: var(--text-muted);
+
+    li {
+        display: flex;
+        align-items: center;
+        gap: 0.375rem;
+    }
+}
+
+.mark {
+    display: inline-block;
+    min-width: 3rem;
+    padding: 0.125rem 0.375rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-mark);
+    font-size: 0.75rem;
+    line-height: 1.4;
+    text-align: center;
+    white-space: nowrap;
+
+    &.fail {
+        color: var(--on-orange);
+        background: var(--orange);
+    }
+
+    &.grace {
+        color: var(--orange-text);
+        border-color: var(--orange);
+    }
+
+    &.unknown {
+        color: var(--ink-secondary);
+        border: 1px dashed var(--ink-muted);
     }
 }
 

@@ -105,17 +105,11 @@ fn rows<'a>(web: &Web, machines: impl Iterator<Item = &'a Machine>, now: Timesta
 }
 
 /// The machines a summary card leads to: all of them, or `?show=attention`, `?show=passing`.
-fn shown<'r, 'a>(rows: &'r [Row<'a>], show: Option<&str>) -> (Vec<&'r Row<'a>>, Option<&'static str>) {
+fn shown<'r, 'a>(rows: &'r [Row<'a>], show: Option<&str>) -> Vec<&'r Row<'a>> {
     match show {
-        Some("attention") => (
-            rows.iter().filter(|row| !row.findings.is_empty()).collect(),
-            Some("needing attention"),
-        ),
-        Some("passing") => (
-            rows.iter().filter(|row| row.passing()).collect(),
-            Some("passing every check"),
-        ),
-        _ => (rows.iter().collect(), None),
+        Some("attention") => rows.iter().filter(|row| !row.findings.is_empty()).collect(),
+        Some("passing") => rows.iter().filter(|row| row.passing()).collect(),
+        _ => rows.iter().collect(),
     }
 }
 
@@ -142,10 +136,18 @@ fn metrics(body: &mut String, cards: &[Card]) {
     body.push_str("</div>");
 }
 
-/// Machines, needing attention, passing every check: the cards of every page about a set of machines, each leading to
-/// the list at `base` showing those machines.
+/// Machines, passing every check, needing attention, silent: the cards of every page about a set of machines, the
+/// first three leading to the list at `base` showing those machines.
 fn machine_cards<'a>(rows: &[Row], base: &str) -> Vec<Card<'a>> {
     let attention = rows.iter().filter(|row| !row.findings.is_empty()).count();
+    let silent = rows
+        .iter()
+        .filter(|row| {
+            row.findings
+                .iter()
+                .any(|finding| matches!(finding, Finding::Silent { .. } | Finding::Never))
+        })
+        .count();
     vec![
         Card {
             label: "Machines",
@@ -154,18 +156,38 @@ fn machine_cards<'a>(rows: &[Row], base: &str) -> Vec<Card<'a>> {
             href: Some(format!("{base}#machines")),
         },
         Card {
+            label: "Passing every check",
+            value: rows.iter().filter(|row| row.passing()).count(),
+            class: "pass",
+            href: Some(format!("{base}?show=passing#machines")),
+        },
+        Card {
             label: "Needing attention",
             value: attention,
             class: if attention > 0 { "fail" } else { "pass" },
             href: Some(format!("{base}?show=attention#machines")),
         },
         Card {
-            label: "Passing every check",
-            value: rows.iter().filter(|row| row.passing()).count(),
-            class: "pass",
-            href: Some(format!("{base}?show=passing#machines")),
+            label: "No report for a week",
+            value: silent,
+            class: if silent > 0 { "fail" } else { "pass" },
+            href: None,
         },
     ]
+}
+
+/// `n of m machines need attention`, or that none does.
+fn attention_headline(rows: &[Row], of_yours: bool) -> String {
+    let attention = rows.iter().filter(|row| !row.findings.is_empty()).count();
+    let yours = if of_yours { "your " } else { "" };
+    match attention {
+        0 if of_yours => "Your machines are in order".to_string(),
+        0 => "No machine needs attention".to_string(),
+        1 if rows.len() == 1 && of_yours => "Your machine needs attention".to_string(),
+        1 if rows.len() == 1 => "The one machine needs attention".to_string(),
+        1 => format!("1 of {yours}{} machines needs attention", rows.len()),
+        n => format!("{n} of {yours}{} machines need attention", rows.len()),
+    }
 }
 
 fn section(body: &mut String, id: &str, title: &str, intro: &str) {
@@ -175,73 +197,169 @@ fn section(body: &mut String, id: &str, title: &str, intro: &str) {
     );
 }
 
-/// The machines of a page, narrowed to those of a summary card when it says so.
+/// The machines of a page, narrowed by the filters to those of a summary card.
 fn machines_section(body: &mut String, rows: &[Row], show: Option<&str>, base: &str, now: Timestamp, admin: bool) {
-    section(body, "machines", "Machines", MACHINES_INTRO);
-    let (shown, filter) = shown(rows, show);
-    if let Some(filter) = filter {
-        let _ = write!(
-            body,
-            "<p class=\"filter\">The {} machines {filter}, of {}. <a href=\"{base}#machines\">Show them all</a></p>",
-            shown.len(),
-            rows.len()
-        );
+    body.push_str("<section id=\"machines\"><nav class=\"filters\" aria-label=\"Show\">");
+    for (value, label) in [
+        (None, "All machines"),
+        (Some("attention"), "Needing attention"),
+        (Some("passing"), "Passing every check"),
+    ] {
+        let current = match show == value || (value.is_none() && !matches!(show, Some("attention" | "passing"))) {
+            true => " aria-current=\"page\"",
+            false => "",
+        };
+        let query = value.map(|value| format!("?show={value}")).unwrap_or_default();
+        let _ = write!(body, "<a href=\"{base}{query}#machines\"{current}>{label}</a>");
     }
-    machines_table(body, &shown, now, admin);
+    body.push_str("</nav>");
+    let shown = shown(rows, show);
+    machines_grid(body, &shown, shown.len() == rows.len(), now, admin);
     body.push_str("</section>");
 }
 
-/// The types, the checks and the people are pages for the admins: an owner gets their names without links.
-fn machines_table(body: &mut String, rows: &[&Row], now: Timestamp, admin: bool) {
+/// One row per machine, one column per check not passing somewhere among them: blank where it passes, otherwise for how
+/// long it has not. The types, the checks and the people are pages for the admins: an owner gets their names without
+/// links.
+fn machines_grid(body: &mut String, rows: &[&Row], all: bool, now: Timestamp, admin: bool) {
     if rows.is_empty() {
         body.push_str("<p class=\"empty\">None.</p>");
         return;
     }
-    body.push_str(
-        "<div class=\"table\"><table><thead><tr><th>Machine</th><th>Type</th><th>Last report</th><th>State</th></tr>\
-         </thead><tbody>",
-    );
+    // the order the agents send them in
+    let mut checks: Vec<(&str, bool)> = Vec::new();
+    for check in rows
+        .iter()
+        .filter_map(|row| row.latest.as_ref())
+        .flat_map(|latest| &latest.checks)
+    {
+        let failing = check.status != Status::Pass;
+        match checks.iter_mut().find(|(name, _)| *name == check.name) {
+            Some((_, seen)) => *seen |= failing,
+            None => checks.push((&check.name, failing)),
+        }
+    }
+    let passing = checks.iter().filter(|(_, failing)| !failing).count();
+    let columns: Vec<&str> = checks
+        .into_iter()
+        .filter(|(_, failing)| *failing)
+        .map(|(name, _)| name)
+        .collect();
+
+    body.push_str("<div class=\"grid\"><table><thead><tr><th>Machine</th><th>Last report</th>");
+    for name in &columns {
+        let _ = write!(body, "<th class=\"check\">{}</th>", check_name(name, admin));
+    }
+    body.push_str("</tr></thead><tbody>");
     for row in rows {
         let kind = match admin {
             true => format!("<a href=\"/types/{kind}\">{kind}</a>", kind = row.kind.slug()),
             false => row.kind.slug().to_string(),
         };
+        let silent = row
+            .findings
+            .iter()
+            .any(|finding| matches!(finding, Finding::Silent { .. } | Finding::Never));
+        let last = row
+            .latest
+            .as_ref()
+            .map(|latest| when(latest.taken_at, now))
+            .unwrap_or_else(|| "<span>never reported</span>".to_string());
+        let mut others = String::new();
+        for finding in &row.findings {
+            let (word, title) = match finding {
+                Finding::Future { at } => ("clock ahead", format!("a report stamped {} UTC", minutes(*at))),
+                Finding::Unreadable { path, error } => ("unreadable report", format!("{}: {error}", path.display())),
+                _ => continue,
+            };
+            let _ = write!(
+                others,
+                " <span class=\"mark fail\" title=\"{}\">{word}</span>",
+                escape(&title)
+            );
+        }
         let _ = write!(
             body,
-            "<tr class=\"{}\"><td><a href=\"/machines/{name}\">{name}</a><a class=\"owner\" href=\"/people/{}\">{}</a></td>\
-             <td data-label=\"Type\">{kind}</td><td class=\"time\" data-label=\"Last report\">{}</td>\
-             <td data-label=\"State\">{}</td></tr>",
-            if row.findings.is_empty() { "ok" } else { "attention" },
+            "<tr><td class=\"name\"><a href=\"/machines/{name}\">{name}</a>\
+             <span class=\"owner\"><a href=\"/people/{}\">{}</a> · {kind}</span></td>\
+             <td class=\"{}\">{last}{others}</td>",
             url_encode(&row.machine.owner),
             escape(&row.machine.owner),
-            row.latest
-                .as_ref()
-                .map(|latest| when(latest.taken_at, now))
-                .unwrap_or_else(|| "never".to_string()),
-            state(row, now, admin),
+            if silent { "last silent" } else { "last" },
             name = escape(&row.machine.name),
         );
+        for name in &columns {
+            body.push_str("<td>");
+            if let Some((
+                Finding::Check {
+                    status, since, detail, ..
+                },
+                due,
+            )) = row.not_passing(name)
+            {
+                let (class, lasting) = match (status, due) {
+                    (Status::Unknown, _) => ("unknown", "no run".to_string()),
+                    (_, true) => ("fail", short_duration(*since, now)),
+                    (_, false) => ("grace", short_duration(*since, now)),
+                };
+                let _ = write!(
+                    body,
+                    "<span class=\"mark {class}\" title=\"since {} UTC: {}\"><span class=\"check\">{} · </span>\
+                     {lasting}</span>",
+                    minutes(*since),
+                    escape(detail),
+                    escape(name),
+                );
+            }
+            body.push_str("</td>");
+        }
+        body.push_str("</tr>");
     }
-    body.push_str("</tbody></table></div>");
+    let _ = write!(
+        body,
+        "</tbody><tfoot><tr><td colspan=\"2\">Not passing, out of {}{} machines</td>",
+        if all { "" } else { "these " },
+        rows.len()
+    );
+    for name in &columns {
+        let count = rows.iter().filter(|row| row.not_passing(name).is_some()).count();
+        let _ = write!(body, "<td>{count}</td>");
+    }
+    body.push_str("</tr></tfoot></table></div>");
+    let others = match passing {
+        0 => String::new(),
+        1 => " The one check not shown passes on all of them.".to_string(),
+        n => format!(" The {n} checks not shown pass on all of them."),
+    };
+    let _ = write!(
+        body,
+        "<ul class=\"legend\"><li><span class=\"mark fail\">9 d</span>not passing for 9 days, past its grace</li>\
+         <li><span class=\"mark grace\">2 h</span>not passing for 2 hours, still within its grace</li>\
+         <li><span class=\"mark unknown\">no run</span>the check could not run</li>\
+         <li>A blank cell passes.{others} Those needing attention come first.</li></ul>"
+    );
 }
 
-/// One line per finding, then the checks still within their grace; `all pass` when there is nothing.
-fn state(row: &Row, now: Timestamp, admin: bool) -> String {
-    if row.findings.is_empty() && row.within_grace.is_empty() {
-        return match row.latest {
-            Some(_) => "<span class=\"chip pass\">all pass</span>".to_string(),
-            None => String::new(),
-        };
+/// A check name, the reports say which: escaped, and linked to its page for the admins.
+fn check_name(name: &str, link: bool) -> String {
+    match link {
+        true => format!(
+            "<a class=\"check\" href=\"/checks/{}\">{}</a>",
+            url_encode(name),
+            escape(name)
+        ),
+        false => escape(name),
     }
-    let mut html = String::from("<ul class=\"findings\">");
-    for finding in &row.findings {
-        let _ = write!(html, "<li>{}</li>", finding_html(finding, now, admin, true));
+}
+
+/// `12 d`, `5 h`, `20 min`: for how long, where a cell has room for little.
+fn short_duration(since: Timestamp, now: Timestamp) -> String {
+    let minutes = now.duration_since(since).as_secs().max(60) / 60;
+    match minutes {
+        ..60 => format!("{minutes} min"),
+        60..2880 => format!("{} h", minutes / 60),
+        _ => format!("{} d", minutes / 1440),
     }
-    for finding in &row.within_grace {
-        let _ = write!(html, "<li>{}</li>", finding_html(finding, now, admin, false));
-    }
-    html.push_str("</ul>");
-    html
 }
 
 /// A finding as a chip, how long it has lasted and its detail. A check `due` is past its grace.
@@ -414,10 +532,6 @@ fn count_chip(count: usize, class: &str) -> String {
     }
 }
 
-const MACHINES_INTRO: &str = "The machines needing attention come first, with what the review reports about them: a \
-    check failing longer than its grace, no report for a week, a report that cannot be read. Checks failing for a \
-    shorter time are shown <em>within grace</em>: not a finding yet.";
-
 const CHECKS_INTRO: &str = "The outcome of each check in the latest report of these machines, and the machines where \
     it does not pass. <em>Could not run</em> counts as failing.";
 
@@ -432,7 +546,7 @@ pub(super) fn render_overview(web: &Web, viewer: &Viewer, show: Option<&str>) ->
     let rows = rows(web, machines.iter(), now);
 
     let mut body = String::new();
-    heading(&mut body, "Posture", "Machines", "");
+    heading(&mut body, "Machines", &attention_headline(&rows, false), "");
     let mut cards = machine_cards(&rows, "/");
     cards.push(Card {
         label: "Waiting for approval",
@@ -624,7 +738,15 @@ pub(super) fn render_person(
         false => "/".to_string(),
     };
     let mut body = String::new();
-    heading(&mut body, "Person", &escape(owner), "");
+    match viewer.admin {
+        true => heading(
+            &mut body,
+            "Person",
+            &escape(owner),
+            &format!("{}.", attention_headline(&rows, false)),
+        ),
+        false => heading(&mut body, "Your machines", &attention_headline(&rows, true), ""),
+    }
     metrics(&mut body, &machine_cards(&rows, &base));
     machines_section(&mut body, &rows, show, &base, now, viewer.admin);
     section(&mut body, "checks", "Checks", CHECKS_INTRO);
@@ -740,7 +862,12 @@ pub(super) fn render_kind(
     people.dedup();
     let base = format!("/types/{}", kind.slug());
     let mut body = String::new();
-    heading(&mut body, "Type", kind.plural(), "");
+    heading(
+        &mut body,
+        "Type",
+        kind.plural(),
+        &format!("{}.", attention_headline(&rows, false)),
+    );
     let mut cards = machine_cards(&rows, &base);
     cards.push(Card {
         label: "People",
