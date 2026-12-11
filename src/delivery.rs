@@ -4,6 +4,7 @@ use jiff::{SignedDuration, Timestamp};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The collector refuses reports older than this, which it would summarize at once: a machine never approved, or long
@@ -64,10 +65,18 @@ pub fn queue_and_send(report: Report, state: &Path, collector: &str) -> Result<(
 
     // on any network a spoofed DNS answer could point the collector's name elsewhere: the certificate is what stops the
     // reports and the token from going there. No redirect is followed: the collector cannot send the machine elsewhere
+    // ring, the one crypto library of this binary; rustls marks it deprecated only because it has no post-quantum
+    // key exchange
+    #[allow(deprecated)]
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(20)))
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .build(),
+        )
         .build()
         .into();
     for (sent, name) in queued.iter().enumerate() {
