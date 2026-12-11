@@ -431,7 +431,7 @@ impl Review<'_> {
              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#E7E8EA;\">\
              <tr><td align=\"center\" style=\"padding:24px 12px 32px;\">\n\
              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
-             style=\"max-width:600px;font-family:{FONT};font-size:15px;line-height:1.5;color:{DARK};\">\n\
+             style=\"max-width:720px;font-family:{FONT};font-size:15px;line-height:1.5;color:{DARK};\">\n\
              <tr><td style=\"background:{DARK};color:#F4F3F4;padding:24px;border-radius:20px 20px 0 0;\">\n\
              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td valign=\"middle\">\
              <div style=\"font-size:18px;line-height:24px;font-weight:600;color:#F4F3F4;white-space:nowrap;\">\
@@ -534,9 +534,14 @@ impl Review<'_> {
             .chain(by_check.iter().map(|(name, _)| name.chars().count()))
             .max()
             .map_or(0, |chars| chars * 15 / 2 + 19 + 12);
-        // two inline blocks rather than two cells: side by side down to a card of about 530px, the detail under the
-        // chip below that, without the media queries that some mail clients drop
-        let detail_width = 456_usize.saturating_sub(chip_column).max(160);
+        // two inline blocks rather than two cells, without the media queries that some mail clients drop: the detail
+        // takes what the chip leaves of the row while that is 200px or more, and the whole row under the chip below
+        // that. Its width goes from hugely negative to hugely positive at that point, held between the two bounds.
+        let beside = format!(
+            "min-width:calc(100% - {}px);max-width:100%;width:calc(({}px - 100%) * 1000);",
+            chip_column + 1,
+            chip_column + 200
+        );
         let chip = |name: &str, lasting: &str| {
             format!(
                 "<div style=\"display:inline-block;vertical-align:top;width:{chip_column}px;padding-bottom:4px;\
@@ -680,7 +685,7 @@ impl Review<'_> {
                         let _ = writeln!(
                             html,
                             "<div style=\"padding-top:8px;font-size:0;line-height:0;\">{}<div style=\"display:inline-block;\
-                             vertical-align:top;width:100%;max-width:{detail_width}px;padding-top:1px;font-size:13px;\
+                             vertical-align:top;{beside}padding-top:1px;font-size:13px;\
                              line-height:20px;color:{SECONDARY};word-break:break-word;\">{detail}</div></div>",
                             chip(&name, &lasting)
                         );
