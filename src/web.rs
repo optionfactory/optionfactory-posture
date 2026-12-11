@@ -28,8 +28,8 @@ const FONTS: [(&str, &[u8]); 3] = [
         include_bytes!("web/fonts/space-grotesk-latin.woff2"),
     ),
     (
-        "/fonts/plus-jakarta-sans-latin.woff2",
-        include_bytes!("web/fonts/plus-jakarta-sans-latin.woff2"),
+        "/fonts/inter-latin.woff2",
+        include_bytes!("web/fonts/inter-latin.woff2"),
     ),
     (
         "/fonts/jetbrains-mono-latin.woff2",

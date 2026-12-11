@@ -132,8 +132,8 @@ collector connects to Google to sign them in.
   pages carry a Content-Security-Policy without scripts or inline styles (only the collector's own stylesheet, images
   and fonts), with `base-uri` and `form-action` closed, and `X-Content-Type-Options: nosniff`, so a report or a pending
   machine with markup in it cannot run anything in the reader's browser.
-- **Nothing from elsewhere**: the pages load only what the collector serves. The fonts (Space Grotesk, Plus Jakarta
-  Sans and JetBrains Mono, under the SIL Open Font License, `src/web/fonts/OFL.txt`) are built into the binary like the
+- **Nothing from elsewhere**: the pages load only what the collector serves. The fonts (Space Grotesk, Inter
+  and JetBrains Mono, under the SIL Open Font License, `src/web/fonts/OFL.txt`) are built into the binary like the
   stylesheet; no page reaches another site, so reading one tells nobody else.
 - **The secret**: the client secret is only in the settings file, readable by the collector's user and root, never in
   the arguments, which other users of the machine can read. `mail`, `review` and `pending` read the same file.

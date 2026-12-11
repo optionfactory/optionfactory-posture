@@ -182,7 +182,7 @@ also serves:
   checks not passing first), the graphics and network cards and the CPU flaws, the listening ports, the reports of the
   last thirty days and the daily summaries.
 
-The pages load nothing from another site: the stylesheet, the favicon and the fonts (Space Grotesk, Plus Jakarta Sans
+The pages load nothing from another site: the stylesheet, the favicon and the fonts (Space Grotesk, Inter
 and JetBrains Mono, the latin `woff2` files under the SIL Open Font License, `src/web/fonts/OFL.txt`) are built into
 the binary and served by the collector, and they run no script.
 
