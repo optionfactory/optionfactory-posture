@@ -121,7 +121,7 @@ pub fn pages(reports: PathBuf, machines: PathBuf, login: Login) -> Result<Router
         .with_state(web))
 }
 
-/// `?show=attention` or `?show=passing`: the machines of a summary card.
+/// `?show=attention`, `?show=passing` or `?show=silent`: the machines of a summary card.
 #[derive(Deserialize)]
 struct Show {
     show: Option<String>,

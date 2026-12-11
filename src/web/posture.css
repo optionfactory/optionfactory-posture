@@ -88,8 +88,9 @@ html {
     /* the page and its text grow together with the window, as in the knowledge base: the sizes of today up to
        1280px, then up to 127% at 2560px, where the text of a table is as large as there */
     font-size: clamp(100%, 73% + 0.3375vw, 127%);
-    /* the single-storey a and the round punctuation of Inter, closer to Space Grotesk */
-    font-feature-settings: "cv11", "ss03";
+    /* the single-storey a and the round punctuation of Inter, closer to Space Grotesk; no contextual alternates, which
+       would draw the "->" of what a machine reports as an arrow */
+    font-feature-settings: "cv11", "ss03", "calt" 0;
     scrollbar-gutter: stable;
     scrollbar-width: thin;
     scrollbar-color: var(--divider) var(--surface);
@@ -142,9 +143,10 @@ code {
     overflow-wrap: anywhere;
 }
 
-/* machine and check names are identifiers */
+/* machine and check names and ports are identifiers */
 a[href^="/machines/"],
-.check {
+.check,
+.port {
     font-family: var(--font-mono);
     font-weight: 500;
 }
@@ -164,7 +166,9 @@ body>header {
     backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--divider);
 
+    /* on a phone a bar of three rows would keep a fifth of the screen covered */
     @media (max-width: 600px) {
+        position: static;
         --gutter: 1rem;
         column-gap: 1.25rem;
     }
@@ -304,6 +308,11 @@ body>header {
                 text-decoration-color: currentColor;
             }
         }
+
+        a[href^="/people/"] {
+            text-transform: none;
+            letter-spacing: 0;
+        }
     }
 
     h1 {
@@ -325,6 +334,10 @@ body>header {
 
 section {
     scroll-margin-top: 7rem;
+
+    @media (max-width: 600px) {
+        scroll-margin-top: 1rem;
+    }
 
     &+section {
         margin-top: 3rem;

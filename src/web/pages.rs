@@ -65,6 +65,13 @@ impl Row<'_> {
             .is_some_and(|latest| latest.checks.iter().all(|check| check.status == Status::Pass))
     }
 
+    /// No report for a week, or none ever.
+    fn silent(&self) -> bool {
+        self.findings
+            .iter()
+            .any(|finding| matches!(finding, Finding::Silent { .. } | Finding::Never))
+    }
+
     /// The finding about a check not passing, and whether it is past its grace.
     fn not_passing(&self, check: &str) -> Option<(&Finding, bool)> {
         not_passing(&self.findings, &self.within_grace, check)
@@ -104,11 +111,12 @@ fn rows<'a>(web: &Web, machines: impl Iterator<Item = &'a Machine>, now: Timesta
     rows
 }
 
-/// The machines a summary card leads to: all of them, or `?show=attention`, `?show=passing`.
+/// The machines a summary card leads to: all of them, or `?show=attention`, `?show=passing`, `?show=silent`.
 fn shown<'r, 'a>(rows: &'r [Row<'a>], show: Option<&str>) -> Vec<&'r Row<'a>> {
     match show {
         Some("attention") => rows.iter().filter(|row| !row.findings.is_empty()).collect(),
         Some("passing") => rows.iter().filter(|row| row.passing()).collect(),
+        Some("silent") => rows.iter().filter(|row| row.silent()).collect(),
         _ => rows.iter().collect(),
     }
 }
@@ -136,18 +144,11 @@ fn metrics(body: &mut String, cards: &[Card]) {
     body.push_str("</div>");
 }
 
-/// Machines, passing every check, needing attention, silent: the cards of every page about a set of machines, the
-/// first three leading to the list at `base` showing those machines.
+/// Machines, passing every check, needing attention, silent: the cards of every page about a set of machines, each
+/// leading to the list at `base` showing those machines.
 fn machine_cards<'a>(rows: &[Row], base: &str) -> Vec<Card<'a>> {
     let attention = rows.iter().filter(|row| !row.findings.is_empty()).count();
-    let silent = rows
-        .iter()
-        .filter(|row| {
-            row.findings
-                .iter()
-                .any(|finding| matches!(finding, Finding::Silent { .. } | Finding::Never))
-        })
-        .count();
+    let silent = rows.iter().filter(|row| row.silent()).count();
     vec![
         Card {
             label: "Machines",
@@ -171,7 +172,7 @@ fn machine_cards<'a>(rows: &[Row], base: &str) -> Vec<Card<'a>> {
             label: "No report for a week",
             value: silent,
             class: if silent > 0 { "fail" } else { "pass" },
-            href: None,
+            href: Some(format!("{base}?show=silent#machines")),
         },
     ]
 }
@@ -204,11 +205,13 @@ fn machines_section(body: &mut String, rows: &[Row], show: Option<&str>, base: &
         (None, "All machines"),
         (Some("attention"), "Needing attention"),
         (Some("passing"), "Passing every check"),
+        (Some("silent"), "No report for a week"),
     ] {
-        let current = match show == value || (value.is_none() && !matches!(show, Some("attention" | "passing"))) {
-            true => " aria-current=\"page\"",
-            false => "",
-        };
+        let current =
+            match show == value || (value.is_none() && !matches!(show, Some("attention" | "passing" | "silent"))) {
+                true => " aria-current=\"page\"",
+                false => "",
+            };
         let query = value.map(|value| format!("?show={value}")).unwrap_or_default();
         let _ = write!(body, "<a href=\"{base}{query}#machines\"{current}>{label}</a>");
     }
@@ -608,12 +611,9 @@ pub(super) fn render_people(web: &Web, viewer: &Viewer) -> Result<Option<String>
             },
         ],
     );
-    section(
-        &mut body,
-        "people",
-        "People",
-        "The owners on the list of machines, each with their machines and what needs attention on them. The people \
-         with something to do come first.",
+    body.push_str(
+        "<section id=\"people\"><p class=\"intro\">The owners on the list of machines, each with their machines and \
+         what needs attention on them. The people with something to do come first.</p>",
     );
     if people.is_empty() {
         body.push_str("<p class=\"empty\">None.</p>");
@@ -750,7 +750,7 @@ pub(super) fn render_types(web: &Web, viewer: &Viewer) -> Result<Option<String>,
         })
         .collect();
     metrics(&mut body, &cards);
-    section(&mut body, "types", "Types", KIND_INTRO);
+    let _ = write!(body, "<section id=\"types\"><p class=\"intro\">{KIND_INTRO}</p>");
     body.push_str(
         "<div class=\"table\"><table><thead><tr><th>Type</th><th class=\"number\">Machines</th>\
          <th class=\"number\">Needing attention</th><th class=\"number\">Passing every check</th>\
@@ -895,7 +895,7 @@ pub(super) fn render_checks(web: &Web, viewer: &Viewer) -> Result<Option<String>
             },
         ],
     );
-    section(&mut body, "checks", "Checks", CHECKS_INTRO);
+    let _ = write!(body, "<section id=\"checks\"><p class=\"intro\">{CHECKS_INTRO}</p>");
     checks_table(&mut body, &rows, true);
     body.push_str("</section>");
     Ok(Some(page("Checks", "/checks", &[], Some(viewer), &body)))
@@ -997,9 +997,10 @@ pub(super) fn render_check(web: &Web, viewer: &Viewer, name: &str) -> Result<Opt
         None => "Not a check this version of the collector knows.".to_string(),
     };
     if let Some(remedy) = review::remedy(name) {
+        let tag = if remedy.starts_with("sudo ") { "code" } else { "em" };
         let _ = write!(
             intro,
-            " To do on a machine that does not pass it: <em>{}</em>.",
+            " To do on a machine that does not pass it: <{tag}>{}</{tag}>.",
             escape(remedy)
         );
     }
@@ -1454,7 +1455,7 @@ pub(super) fn render_machine(web: &Web, viewer: &Viewer, name: &str) -> Result<O
             for port in listening {
                 let _ = write!(
                     body,
-                    "<span class=\"chip\">{} · {}</span>",
+                    "<span class=\"chip port\">{} · {}</span>",
                     port.port,
                     if port.everywhere {
                         "every address"
@@ -1862,6 +1863,28 @@ mod tests {
         assert_eq!(machines_on(laptops), ["kup", "lap"]);
         assert_eq!(machines_on(workstations), ["box"]);
         assert!(nobody.is_none());
+    }
+
+    #[test]
+    fn the_silent_filter_lists_only_the_machines_without_a_report_for_a_week() {
+        let dir = std::env::temp_dir().join(format!("optionfactory-posture-web-silent-{}", std::process::id()));
+        let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+        let web = web(
+            &dir,
+            &format!(
+                "kup mario.rossi@optionfactory.net {a}\nbox mario.rossi@optionfactory.net {b}\n\
+                 lap luigi.verdi@optionfactory.net {c}\n"
+            ),
+        );
+        write_report(&web, "kup", Some(10), Status::Pass);
+        write_report(&web, "box", Some(3), Status::Fail);
+        // lap never reported
+
+        let page = render_overview(&web, &admin(), Some("silent")).unwrap().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        let (machines, _) = page.split_once("id=\"checks\"").unwrap();
+        assert!(machines.contains("href=\"/machines/lap\""));
+        assert!(!machines.contains("href=\"/machines/kup\"") && !machines.contains("href=\"/machines/box\""));
     }
 
     #[test]
