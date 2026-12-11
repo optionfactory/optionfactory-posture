@@ -258,6 +258,7 @@ body>header {
         flex-basis: 100%;
         gap: 0 1.25rem;
         overflow-x: auto;
+        scrollbar-width: none;
         padding: 0.375rem 0;
         border-top: 1px solid var(--divider);
         /* the rule runs across the whole header, beyond the gutters */
