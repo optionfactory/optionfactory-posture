@@ -434,10 +434,9 @@ impl Review<'_> {
              style=\"max-width:600px;font-family:{FONT};font-size:15px;line-height:1.5;color:{DARK};\">\n\
              <tr><td style=\"background:{DARK};color:#F4F3F4;padding:24px;border-radius:20px 20px 0 0;\">\n\
              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td valign=\"middle\">\
-             <table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>\
-             <td style=\"padding-right:8px;font-family:{MONO};font-size:18px;line-height:24px;font-weight:600;\
-             color:{MARK};white-space:nowrap;\">{{}}</td>\
-             <td style=\"font-size:18px;line-height:24px;font-weight:600;color:#F4F3F4;\">Posture</td></tr></table></td>\
+             <div style=\"font-size:18px;line-height:24px;font-weight:600;color:#F4F3F4;white-space:nowrap;\">\
+             <span style=\"font-family:{MONO};font-size:16px;color:{MARK};vertical-align:1px;padding-right:8px;\">{{}}</span>\
+             Posture</div></td>\
              <td align=\"right\" valign=\"middle\" style=\"padding-left:12px;font-family:{MONO};font-size:13px;\
              color:#8A9096;\">{dateline}</td></tr></table>\n\
              <div style=\"margin-top:24px;{EYEBROW}color:#FF6835;\">{eyebrow}</div>\n\
