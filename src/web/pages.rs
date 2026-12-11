@@ -382,11 +382,11 @@ fn finding_chip(finding: &Finding, admin: bool) -> String {
 fn check_chip(name: &str, class: &str, link: bool) -> String {
     match link {
         true => format!(
-            "<a class=\"chip {class}\" href=\"/checks/{}\">{}</a>",
+            "<a class=\"chip check {class}\" href=\"/checks/{}\">{}</a>",
             url_encode(name),
             escape(name)
         ),
-        false => format!("<span class=\"chip {class}\">{}</span>", escape(name)),
+        false => format!("<span class=\"chip check {class}\">{}</span>", escape(name)),
     }
 }
 
@@ -774,7 +774,7 @@ pub(super) fn render_types(web: &Web, viewer: &Viewer) -> Result<Option<String>,
             .take(5)
             .map(|check| {
                 format!(
-                    "<a class=\"chip fail\" href=\"/checks/{}\">{} · {}</a>",
+                    "<a class=\"chip check fail\" href=\"/checks/{}\">{} · {}</a>",
                     url_encode(check.name),
                     escape(check.name),
                     check.fail.len() + check.unknown.len()
@@ -952,7 +952,7 @@ pub(super) fn render_check(web: &Web, viewer: &Viewer, name: &str) -> Result<Opt
     heading(
         &mut body,
         "Check",
-        &format!("<span class=\"check\">{}</span>", escape(name)),
+        &escape(name),
         &format!(
             "Not passing on {}, {due} beyond its grace; passing on {}.",
             machines(not_passing.len()),
@@ -1637,7 +1637,13 @@ fn minutes(at: Timestamp) -> String {
 fn not_passing_chips<'a>(checks: impl Iterator<Item = (&'a String, Status)>) -> String {
     let failing: Vec<String> = checks
         .filter(|(_, status)| *status != Status::Pass)
-        .map(|(name, status)| format!("<span class=\"chip {}\">{}</span>", status_class(status), escape(name)))
+        .map(|(name, status)| {
+            format!(
+                "<span class=\"chip check {}\">{}</span>",
+                status_class(status),
+                escape(name)
+            )
+        })
         .collect();
     if failing.is_empty() {
         "<span class=\"chip pass\">all pass</span>".to_string()
