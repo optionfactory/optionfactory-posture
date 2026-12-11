@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use tokio::signal::unix::{SignalKind, signal};
 
-/// A month of hourly reports fits, with room for a long queue coming back; past it the machine is misbehaving, and its
+/// A month of reports, even one an hour, fits, with room for a long queue coming back; past it the machine is misbehaving, and its
 /// reports wait in its own queue.
 const MOST_REPORTS: usize = 5_000;
 /// A report has about twenty checks: the bound keeps a hostile machine from filling a daily summary, which gathers the

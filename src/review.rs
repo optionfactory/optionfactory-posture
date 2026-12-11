@@ -628,7 +628,7 @@ impl Review<'_> {
                 Some(owner) => (
                     format!("{url}/people/{}", url_encode(owner)),
                     "Open your machines",
-                    "The next hourly report clears what you fixed.",
+                    "The next report, within two hours, clears what you fixed.",
                 ),
                 None => (url.clone(), "Open Posture", ""),
             };

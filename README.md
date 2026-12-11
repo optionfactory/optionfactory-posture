@@ -6,7 +6,7 @@ applications or messages. The only trace of use is that each report shows the ma
 
 Security posture of optionfactory's developer workstations, for ISO/IEC 27001. One static binary with seven commands:
 
-- `report`, on every workstation (hourly systemd timer, as root): runs the checks, queues the report and sends the
+- `report`, on every workstation (systemd timer every two hours, as root): runs the checks, queues the report and sends the
   queue to the collector.
 - `status`, on a workstation (with `sudo`): runs the same checks now and prints them for the person at the machine;
   sends and saves nothing.
@@ -19,7 +19,7 @@ Security posture of optionfactory's developer workstations, for ISO/IEC 27001. O
 - `pending`, on the server: the pending machines, with the hash of their token.
 - `id`, on a workstation: its name and the hash of its token.
 
-The package, with its hourly systemd timer, is in [linux-packages](https://github.com/optionfactory/linux-packages). It
+The package, with its systemd timer (every two hours), is in [linux-packages](https://github.com/optionfactory/linux-packages). It
 runs only once `/etc/optionfactory-posture/config` exists, setting `POSTURE_COLLECTOR`; a `POSTURE_TANG_URL` left in
 that file is ignored.
 
