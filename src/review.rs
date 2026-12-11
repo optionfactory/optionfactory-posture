@@ -244,9 +244,22 @@ impl<'a> Review<'a> {
             + self.pending.len()
     }
 
-    /// One line per finding and per pending machine; in a reminder, what to do indented under each finding.
+    /// One line per finding and per pending machine; in a reminder, what to do indented under each finding. For the
+    /// admins, first how many machines fail each check.
     pub fn text(&self) -> String {
         let mut text = String::new();
+        let by_check = match self.owner {
+            Some(_) => Vec::new(),
+            None => self.by_check(),
+        };
+        if !by_check.is_empty() {
+            text.push_str("By check:\n");
+            for (name, machines) in &by_check {
+                let unit = if *machines == 1 { "machine" } else { "machines" };
+                let _ = writeln!(text, "  {name}: {machines} {unit}");
+            }
+            text.push_str("\nBy machine:\n");
+        }
         for Attention { machine, findings, .. } in &self.attention {
             for finding in findings {
                 match &self.owner {
@@ -284,8 +297,10 @@ impl<'a> Review<'a> {
     }
 }
 
-const FONT: &str = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-const MONO: &str = "ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace";
+const FONT: &str = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+const MONO: &str = "'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,'DejaVu Sans Mono','Noto Sans Mono',\
+                    'Ubuntu Mono','Liberation Mono',monospace";
+const EYEBROW: &str = "font-size:12px;line-height:16px;font-weight:600;letter-spacing:0.12em;text-transform:uppercase;";
 const DARK: &str = "#13181C";
 const CARD: &str = "#FBFBFB";
 const DIVIDER: &str = "#C9CDD1";
@@ -370,6 +385,20 @@ impl Review<'_> {
         }
     }
 
+    /// The failing checks, each with how many machines fail it: most machines first, then by name.
+    fn by_check(&self) -> Vec<(String, usize)> {
+        let mut machines: BTreeMap<String, usize> = BTreeMap::new();
+        for finding in self.attention.iter().flat_map(|attention| &attention.findings) {
+            if let Finding::Check { name, .. } = finding {
+                *machines.entry(line(name)).or_default() += 1;
+            }
+        }
+        let mut by_check: Vec<(String, usize)> = machines.into_iter().collect();
+        // stable: ties keep the order of the names
+        by_check.sort_by_key(|(_, machines)| std::cmp::Reverse(*machines));
+        by_check
+    }
+
     /// Tables and inline styles: mail clients drop stylesheets, flex and grid, and do not load fonts. No images, nothing
     /// loaded from elsewhere: the mark is typed.
     pub fn html(&self, pages_url: Option<&str>) -> String {
@@ -384,6 +413,10 @@ impl Review<'_> {
                 None => name,
             }
         };
+        let since = |finding: &Finding| match finding {
+            Finding::Check { since, .. } | Finding::Silent { since } => for_how_long(*since, now),
+            _ => String::new(),
+        };
         let date = now.strftime("%-d %B %Y");
         let (eyebrow, dateline) = match (owner, self.attention.len()) {
             (Some(_), 1) => ("Your machine", date.to_string()),
@@ -396,17 +429,19 @@ impl Review<'_> {
              <meta name=\"color-scheme\" content=\"light\"><title>Posture</title></head>\n\
              <body style=\"margin:0;padding:0;background:#E7E8EA;\">\n\
              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#E7E8EA;\">\
-             <tr><td align=\"center\" style=\"padding:24px 12px 40px;\">\n\
+             <tr><td align=\"center\" style=\"padding:24px 12px 32px;\">\n\
              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
              style=\"max-width:600px;font-family:{FONT};font-size:15px;line-height:1.5;color:{DARK};\">\n\
-             <tr><td style=\"background:{DARK};color:#F4F3F4;padding:28px 32px 32px;border-radius:20px 20px 0 0;\">\n\
-             <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr>\
-             <td style=\"font-size:18px;font-weight:600;color:#F4F3F4;\"><span style=\"font-family:{MONO};color:{MARK};\">\
-             {{ }}</span> Posture</td>\
-             <td align=\"right\" style=\"font-family:{MONO};font-size:12px;color:#8A9096;\">{dateline}</td></tr></table>\n\
-             <div style=\"margin-top:20px;font-size:12px;font-weight:600;letter-spacing:2px;text-transform:uppercase;\
-             color:#FF6835;\">{eyebrow}</div>\n\
-             <div style=\"margin-top:8px;font-size:30px;line-height:1.15;font-weight:600;color:#F4F3F4;\">{}</div>\n",
+             <tr><td style=\"background:{DARK};color:#F4F3F4;padding:24px;border-radius:20px 20px 0 0;\">\n\
+             <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr><td valign=\"middle\">\
+             <table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\"><tr>\
+             <td style=\"padding-right:8px;font-family:{MONO};font-size:18px;line-height:24px;font-weight:600;\
+             color:{MARK};white-space:nowrap;\">{{}}</td>\
+             <td style=\"font-size:18px;line-height:24px;font-weight:600;color:#F4F3F4;\">Posture</td></tr></table></td>\
+             <td align=\"right\" valign=\"middle\" style=\"padding-left:12px;font-family:{MONO};font-size:13px;\
+             color:#8A9096;\">{dateline}</td></tr></table>\n\
+             <div style=\"margin-top:24px;{EYEBROW}color:#FF6835;\">{eyebrow}</div>\n\
+             <div style=\"margin-top:8px;font-size:26px;line-height:1.2;font-weight:600;color:#F4F3F4;\">{}</div>\n",
             escape(&self.headline())
         );
         match (owner, self.attention.as_slice()) {
@@ -425,7 +460,7 @@ impl Review<'_> {
                 let _ = write!(
                     html,
                     "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
-                     style=\"margin-top:20px;\"><tr><td width=\"{share}%\" style=\"height:10px;background:#FF6835;\
+                     style=\"margin-top:24px;\"><tr><td width=\"{share}%\" style=\"height:10px;background:#FF6835;\
                      border-radius:999px;font-size:0;line-height:0;\">&nbsp;</td>{passing}</tr></table>\n\
                      <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
                      style=\"margin-top:8px;font-size:13px;\"><tr><td style=\"color:#FF6835;\">{fix} to fix</td>\
@@ -437,7 +472,7 @@ impl Review<'_> {
             (None, _) => {
                 html.push_str(
                     "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" \
-                     style=\"margin-top:20px;\"><tr>",
+                     style=\"margin-top:24px;\"><tr>",
                 );
                 for (i, (count, label)) in self.numbers().into_iter().enumerate() {
                     let rule = if count > 0 && i < 2 { "#FF6835" } else { "#7FA2F0" };
@@ -445,8 +480,8 @@ impl Review<'_> {
                     let _ = write!(
                         html,
                         "<td width=\"33%\" valign=\"top\" style=\"{gap}\"><div style=\"border-top:2px solid {rule};\
-                         padding-top:10px;font-size:28px;line-height:1.1;color:#F4F3F4;\">{count}</div>\
-                         <div style=\"font-size:13px;color:#B8BEC4;\">{label}</div></td>"
+                         padding-top:12px;font-size:26px;line-height:1.2;color:#F4F3F4;\">{count}</div>\
+                         <div style=\"margin-top:4px;font-size:13px;color:#B8BEC4;\">{label}</div></td>"
                     );
                 }
                 html.push_str("</tr></table>\n");
@@ -454,21 +489,97 @@ impl Review<'_> {
         }
         let _ = writeln!(
             html,
-            "</td></tr>\n<tr><td style=\"background:{CARD};padding:8px 32px 32px;border-radius:0 0 20px 20px;\">"
+            "</td></tr>\n<tr><td style=\"background:{CARD};padding:8px 24px 24px;border-radius:0 0 20px 20px;\">"
         );
+        // the chip of a check in the review of the admins: its name, how long it has been failing, and the detail
+        let chips = |attention: &Attention| -> Vec<(String, String, String)> {
+            attention
+                .findings
+                .iter()
+                .filter_map(|finding| match finding {
+                    Finding::Check {
+                        name, status, detail, ..
+                    } => Some((
+                        line(name),
+                        match status {
+                            Status::Unknown => format!("no run {}", short(since(finding))),
+                            _ => short(since(finding)),
+                        },
+                        escape(&line(detail)),
+                    )),
+                    Finding::Silent { .. } | Finding::Never => None,
+                    Finding::Future { at } => Some((
+                        "clock ahead".to_string(),
+                        String::new(),
+                        format!("a report stamped {} UTC", at.strftime("%Y-%m-%d %H:%M")),
+                    )),
+                    Finding::Unreadable { path, error } => Some((
+                        "unreadable report".to_string(),
+                        String::new(),
+                        format!("{}: {}", escape(&path.display().to_string()), escape(&line(error))),
+                    )),
+                })
+                .collect()
+        };
+        let by_check = match owner {
+            Some(_) => Vec::new(),
+            None => self.by_check(),
+        };
+        // one column of chips across the whole mail, wide enough for the longest: 7.5px a character of 12px monospace,
+        // the widest of the stack, plus padding, border and the gap to the detail
+        let chip_column = self
+            .attention
+            .iter()
+            .flat_map(&chips)
+            .map(|(name, lasting, _)| name.chars().count() + 1 + lasting.chars().count())
+            .chain(by_check.iter().map(|(name, _)| name.chars().count()))
+            .max()
+            .map_or(0, |chars| chars * 15 / 2 + 19 + 12);
+        // two inline blocks rather than two cells: side by side down to a card of about 530px, the detail under the
+        // chip below that, without the media queries that some mail clients drop
+        let detail_width = 456_usize.saturating_sub(chip_column).max(160);
+        let chip = |name: &str, lasting: &str| {
+            format!(
+                "<div style=\"display:inline-block;vertical-align:top;width:{chip_column}px;padding-bottom:4px;\
+                 font-size:12px;line-height:22px;\"><span style=\"display:inline-block;background:#F4F3F4;\
+                 border:1px solid {DIVIDER};border-radius:8px;padding:1px 8px;font-family:{MONO};font-size:12px;\
+                 line-height:18px;color:{DARK};white-space:nowrap;\">{}<span style=\"color:{ORANGE};font-weight:600;\">\
+                 {lasting}</span></span></div>",
+                match lasting.is_empty() {
+                    true => escape(name),
+                    false => format!("{} ", escape(name)),
+                }
+            )
+        };
+        if !by_check.is_empty() {
+            let _ = writeln!(
+                html,
+                "<div style=\"padding-top:16px;{EYEBROW}color:{BLUE};\">By check</div>"
+            );
+            for (name, machines) in &by_check {
+                let _ = writeln!(
+                    html,
+                    "<div style=\"padding-top:8px;font-size:0;line-height:0;\">{}<div style=\"display:inline-block;\
+                     vertical-align:top;padding-top:1px;font-size:13px;line-height:20px;color:{SECONDARY};\
+                     white-space:nowrap;\"><span style=\"font-weight:600;color:{DARK};\">{machines}</span> {}</div></div>",
+                    chip(name, ""),
+                    if *machines == 1 { "machine" } else { "machines" }
+                );
+            }
+            let _ = writeln!(
+                html,
+                "<div style=\"padding-top:24px;{EYEBROW}color:{BLUE};\">By machine</div>"
+            );
+        }
         for attention in &self.attention {
-            let since = |finding: &Finding| match finding {
-                Finding::Check { since, .. } | Finding::Silent { since } => for_how_long(*since, now),
-                _ => String::new(),
-            };
             match owner {
                 // a block per finding, with what to do
                 Some(_) => {
                     if self.attention.len() > 1 {
                         let _ = writeln!(
                             html,
-                            "<div style=\"padding-top:22px;font-family:{MONO};font-size:16px;font-weight:600;\">{}\
-                             </div>",
+                            "<div style=\"padding-top:24px;font-family:{MONO};font-size:16px;line-height:24px;\
+                             font-weight:600;\">{}</div>",
                             machine_link(&attention.machine.name)
                         );
                     }
@@ -477,10 +588,7 @@ impl Review<'_> {
                             Finding::Check {
                                 name, detail, status, ..
                             } => (
-                                format!(
-                                    "<span style=\"font-family:{MONO};font-size:17px;font-weight:600;\">{}</span>",
-                                    escape(&line(name))
-                                ),
+                                format!("<span style=\"font-family:{MONO};\">{}</span>", escape(&line(name))),
                                 match status {
                                     Status::Unknown => format!("could not run for {}", since(finding)),
                                     _ => format!("for {}", since(finding)),
@@ -504,26 +612,29 @@ impl Review<'_> {
                             true => String::new(),
                             false => format!(
                                 "<span style=\"display:inline-block;background:{ORANGE};color:{CARD};\
-                                 border-radius:999px;padding:3px 12px;font-size:12px;font-weight:600;\
-                                 white-space:nowrap;\">{lasting}</span>"
+                                 border-radius:999px;padding:2px 12px;font-size:12px;line-height:16px;\
+                                 font-weight:600;white-space:nowrap;\">{lasting}</span>"
                             ),
                         };
                         let _ = writeln!(
                             html,
-                            "<div style=\"padding:22px 0;border-bottom:1px solid {DIVIDER};\">\
+                            "<div style=\"padding:16px 0;border-bottom:1px solid {DIVIDER};\">\
                              <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr>\
-                             <td style=\"font-size:19px;font-weight:600;\">{title}</td>\
-                             <td align=\"right\" valign=\"middle\">{pill}</td></tr></table>"
+                             <td valign=\"middle\" style=\"font-size:16px;line-height:24px;font-weight:600;\">{title}</td>\
+                             <td align=\"right\" valign=\"middle\" style=\"padding-left:12px;\">{pill}</td></tr></table>"
                         );
                         if !detail.is_empty() {
-                            let _ = writeln!(html, "<div style=\"margin-top:10px;color:{SECONDARY};\">{detail}</div>");
+                            let _ = writeln!(
+                                html,
+                                "<div style=\"margin-top:8px;color:{SECONDARY};word-break:break-word;\">{detail}</div>"
+                            );
                         }
                         match (finding.remedy(), finding) {
                             (Some(command), Finding::Check { name, .. }) if command.starts_with("sudo ") => {
                                 let _ = writeln!(
                                     html,
-                                    "<div style=\"margin-top:12px;background:#0B0F12;color:#F4F3F4;border-radius:12px;\
-                                     padding:14px 16px;font-family:{MONO};font-size:13px;\">\
+                                    "<div style=\"margin-top:8px;background:#0B0F12;color:#F4F3F4;border-radius:12px;\
+                                     padding:12px 16px;font-family:{MONO};font-size:13px;\">\
                                      <div style=\"color:#8A9096;\"># {}</div><span style=\"color:#7FA2F0;\">$</span> {}\
                                      </div>",
                                     escape(&line(name)),
@@ -531,9 +642,10 @@ impl Review<'_> {
                                 );
                             }
                             (Some(remedy), _) => {
+                                let gap = if detail.is_empty() { 8 } else { 4 };
                                 let _ = writeln!(
                                     html,
-                                    "<div style=\"margin-top:10px;font-size:14px;\">To do: {}</div>",
+                                    "<div style=\"margin-top:{gap}px;color:{DARK};\">To do: {}</div>",
                                     escape(remedy)
                                 );
                             }
@@ -542,7 +654,7 @@ impl Review<'_> {
                         html.push_str("</div>\n");
                     }
                 }
-                // a block per machine, one line per finding
+                // a block per machine, a row per finding: the chip in a column of its own, the detail beside it
                 None => {
                     let silent = attention.findings.iter().find_map(|finding| match finding {
                         Finding::Silent { since } => Some(format!("silent for {}", for_how_long(*since, now))),
@@ -558,44 +670,20 @@ impl Review<'_> {
                         html,
                         "<div style=\"padding:16px 0;border-bottom:1px solid {DIVIDER};\">\
                          <table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\"><tr>\
-                         <td><span style=\"font-family:{MONO};font-size:16px;font-weight:600;\">{}</span> \
-                         <span style=\"font-size:13px;color:{MUTED};\">{}</span></td>\
-                         <td align=\"right\" style=\"font-size:13px;color:{MUTED};white-space:nowrap;\">{last}</td>\
-                         </tr></table>",
+                         <td valign=\"baseline\"><span style=\"font-family:{MONO};font-size:16px;line-height:24px;\
+                         font-weight:600;\">{}</span> <span style=\"font-size:13px;color:{MUTED};\">{}</span></td>\
+                         <td align=\"right\" valign=\"baseline\" style=\"padding-left:12px;font-size:13px;color:{MUTED};\
+                         white-space:nowrap;\">{last}</td></tr></table>",
                         machine_link(&attention.machine.name),
                         escape(&attention.machine.owner)
                     );
-                    for finding in &attention.findings {
-                        let (name, lasting, detail) = match finding {
-                            Finding::Check {
-                                name, status, detail, ..
-                            } => (
-                                escape(&line(name)),
-                                match status {
-                                    Status::Unknown => format!("no run {}", short(since(finding))),
-                                    _ => short(since(finding)),
-                                },
-                                escape(&line(detail)),
-                            ),
-                            Finding::Silent { .. } | Finding::Never => continue,
-                            Finding::Future { at } => (
-                                "clock ahead".to_string(),
-                                String::new(),
-                                format!("a report stamped {} UTC", at.strftime("%Y-%m-%d %H:%M")),
-                            ),
-                            Finding::Unreadable { path, error } => (
-                                "unreadable report".to_string(),
-                                String::new(),
-                                format!("{}: {}", escape(&path.display().to_string()), escape(&line(error))),
-                            ),
-                        };
+                    for (name, lasting, detail) in chips(attention) {
                         let _ = writeln!(
                             html,
-                            "<div style=\"margin-top:8px;font-size:13px;color:{SECONDARY};\">\
-                             <span style=\"display:inline-block;background:#F4F3F4;border:1px solid {DIVIDER};\
-                             border-radius:8px;padding:1px 8px;font-family:{MONO};font-size:12px;color:{DARK};\">\
-                             {name} <span style=\"color:{ORANGE};font-weight:600;\">{lasting}</span></span> \
-                             {detail}</div>"
+                            "<div style=\"padding-top:8px;font-size:0;line-height:0;\">{}<div style=\"display:inline-block;\
+                             vertical-align:top;width:100%;max-width:{detail_width}px;padding-top:1px;font-size:13px;\
+                             line-height:20px;color:{SECONDARY};word-break:break-word;\">{detail}</div></div>",
+                            chip(&name, &lasting)
                         );
                     }
                     html.push_str("</div>\n");
@@ -605,16 +693,15 @@ impl Review<'_> {
         if !pending.is_empty() {
             let _ = write!(
                 html,
-                "<div style=\"padding-top:20px;font-size:12px;font-weight:600;letter-spacing:2px;\
-                 text-transform:uppercase;color:{BLUE};\">Waiting for approval</div>\n\
-                 <div style=\"margin-top:6px;font-size:13px;color:{SECONDARY};\">Anyone can send a report under any \
+                "<div style=\"padding-top:24px;{EYEBROW}color:{BLUE};\">Waiting for approval</div>\n\
+                 <div style=\"margin-top:8px;font-size:13px;color:{SECONDARY};\">Anyone can send a report under any \
                  hostname: before approving, the hash must match what <code style=\"font-family:{MONO};\">\
                  optionfactory-posture id</code> prints on the machine itself.</div>\n"
             );
             for (hash, machine, last_seen) in pending {
                 let _ = writeln!(
                     html,
-                    "<div style=\"margin-top:6px;font-family:{MONO};font-size:13px;\">{} \
+                    "<div style=\"margin-top:8px;font-family:{MONO};font-size:13px;\">{} \
                      <span style=\"color:{MUTED};\">first seen {}, last seen {}, token {}</span></div>",
                     escape(&machine.hostname),
                     machine.first_seen.strftime("%Y-%m-%d %H:%M"),
@@ -636,9 +723,15 @@ impl Review<'_> {
                 html,
                 "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" style=\"margin-top:24px;\"><tr>\
                  <td style=\"background:{BLUE};border-radius:12px;\"><a href=\"{href}\" style=\"display:inline-block;\
-                 padding:12px 22px;color:{CARD};font-size:15px;font-weight:600;text-decoration:none;\">{label}</a></td>\
-                 <td style=\"padding-left:16px;font-size:13px;color:{MUTED};\">{note}</td></tr></table>"
+                 padding:12px 24px;color:{CARD};font-size:15px;font-weight:600;text-decoration:none;white-space:nowrap;\">\
+                 {label}</a></td></tr></table>"
             );
+            if !note.is_empty() {
+                let _ = writeln!(
+                    html,
+                    "<div style=\"margin-top:8px;font-size:13px;color:{MUTED};\">{note}</div>"
+                );
+            }
         }
         let footer = match owner {
             Some(_) => {
@@ -649,7 +742,7 @@ impl Review<'_> {
         };
         let _ = write!(
             html,
-            "</td></tr>\n<tr><td style=\"padding:16px 8px 0;font-size:12px;color:{SECONDARY};\">{footer}</td></tr>\n\
+            "</td></tr>\n<tr><td style=\"padding:16px 24px 0;font-size:13px;color:{SECONDARY};\">{footer}</td></tr>\n\
              </table></td></tr></table>\n</body></html>\n"
         );
         html
@@ -905,6 +998,42 @@ mod tests {
             mario.link("https://posture.example/"),
             "https://posture.example/people/mario.rossi%40optionfactory.net"
         );
+    }
+
+    #[test]
+    fn the_review_counts_the_machines_failing_each_check_most_first() {
+        let machines = machines::parse(&format!(
+            "kup a@example.com {}\nlap b@example.com {}",
+            "a".repeat(64),
+            "b".repeat(64)
+        ))
+        .unwrap();
+        let check = |name: &str| Finding::Check {
+            name: name.to_string(),
+            status: Status::Fail,
+            since: "2026-11-19T10:00:00Z".parse().unwrap(),
+            detail: String::new(),
+        };
+        let attention = |machine, findings| Attention {
+            machine,
+            findings,
+            latest: None,
+            passing: 0,
+        };
+        let review = Review {
+            machines: &machines,
+            attention: vec![
+                attention(&machines[0], vec![check("os"), check("firewall")]),
+                attention(&machines[1], vec![check("disk-tang"), check("os")]),
+            ],
+            pending: Vec::new(),
+            owner: None,
+            now: "2026-11-20T08:00:00Z".parse().unwrap(),
+        };
+        assert!(review.text().starts_with(
+            "By check:\n  os: 2 machines\n  disk-tang: 1 machine\n  firewall: 1 machine\n\nBy machine:\nkup "
+        ));
+        assert!(!review.of_owner("a@example.com").text().contains("By check"));
     }
 
     #[test]
