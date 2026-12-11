@@ -1,6 +1,6 @@
 [package]
 name = "optionfactory-posture"
-version = "0.11.0"
+version = "0.11.1"
 edition = "2024"
 license = "MIT"
 
@@ -15,6 +15,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
 tokio = { version = "1.54.1", features = ["rt", "net", "fs", "time", "signal"] }
-# ring, as lettre: since 3.6 the rustls feature of ureq would bring aws-lc-rs, a second crypto library, built from C
+# ring, as lettre: since 3.6 the rustls feature of ureq would bring aws-lc-rs, a second crypto library, built from C.
+# main installs it as the provider of the process
 rustls = { version = "0.23.48", default-features = false, features = ["ring"] }
 ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
