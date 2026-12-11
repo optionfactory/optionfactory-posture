@@ -172,7 +172,7 @@ body>header {
         display: flex;
         align-items: center;
         gap: 0.5rem;
-        padding: 0.875rem 0;
+        padding: 1rem 0;
         font-family: var(--font-title);
         font-size: 1.25rem;
         font-weight: 500;
@@ -193,6 +193,7 @@ body>header {
     .views {
         display: flex;
         flex: 1 1 auto;
+        align-self: stretch;
         flex-wrap: wrap;
         gap: 0 1.5rem;
 
@@ -203,6 +204,8 @@ body>header {
         }
 
         a {
+            display: flex;
+            align-items: center;
             padding: 0.625rem 0;
             border-bottom: 2px solid transparent;
             font-size: 0.9375rem;
@@ -221,11 +224,32 @@ body>header {
     }
 
     .meta {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
         margin-left: auto;
         font-family: var(--font-mono);
         font-size: 0.75rem;
         color: var(--text-muted);
         white-space: nowrap;
+    }
+
+    .sign-out {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.375rem;
+        border-radius: var(--radius-control);
+        color: var(--ink-secondary);
+
+        svg {
+            width: 1.3125rem;
+            height: 1.3125rem;
+        }
+
+        &:hover {
+            color: var(--ink);
+            background: color-mix(in srgb, var(--ink) 4%, var(--card));
+        }
     }
 
     .sections {

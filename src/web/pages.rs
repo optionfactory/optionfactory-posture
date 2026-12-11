@@ -1734,7 +1734,10 @@ pub(super) fn page(title: &str, view: &str, sections: &[(&str, &str)], viewer: O
         }
         let _ = write!(
             html,
-            "</nav><p class=\"meta\">times are UTC · <a href=\"/logout\" title=\"Sign out {}\">sign out</a></p>",
+            "</nav><p class=\"meta\">times are UTC<a class=\"sign-out\" href=\"/logout\" title=\"Sign out {}\" \
+             aria-label=\"Sign out\"><svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" \
+             stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 \
+             2-2h4\"/><path d=\"m16 17 5-5-5-5M21 12H9\"/></svg></a></p>",
             escape(&viewer.email)
         );
     }
