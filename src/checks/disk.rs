@@ -9,8 +9,8 @@ const TANG: &str = "disk-tang";
 
 const ESP_PARTITION_TYPES: [&str; 2] = ["c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef"];
 
-/// Every fixed disk, not only the one holding `/`: a second data disk, a swap partition or an old installation on
-/// another drive leak as much as an unencrypted root.
+/// Encryption on every fixed disk, not only the one holding `/`: a second data disk, a swap partition or an old
+/// installation on another drive leak as much as an unencrypted root. Tang only where `/` is.
 pub fn checks() -> Vec<Check> {
     let devices = stdout_of(
         "lsblk",
@@ -50,13 +50,22 @@ pub fn checks() -> Vec<Check> {
             },
         );
     let recovery = combined(RECOVERY, recovery.collect());
-    let tang = luks
-        .iter()
-        .map(|device| match stdout_of("clevis", &["luks", "list", "-d", device]) {
-            Ok(bindings) => tang_binding(device, &bindings),
-            Err(e) => Check::new(TANG, Status::Unknown, e),
-        });
-    let tang = combined(TANG, tang.collect());
+    let mut root = Vec::new();
+    for disk in tree.blockdevices.iter().filter(|device| device.is_fixed_disk()) {
+        disk.find_root_luks(&mut root);
+    }
+    let tang = match root.is_empty() {
+        true => Check::new(TANG, Status::Fail, "no LUKS2 device holds /"),
+        false => combined(
+            TANG,
+            root.iter()
+                .map(|device| match stdout_of("clevis", &["luks", "list", "-d", device]) {
+                    Ok(bindings) => tang_binding(device, &bindings),
+                    Err(e) => Check::new(TANG, Status::Unknown, e),
+                })
+                .collect(),
+        ),
+    };
     vec![encryption, recovery, tang]
 }
 
@@ -141,6 +150,22 @@ impl Device {
             Some(fstype) if mounted.is_empty() => clear.push(format!("{} {fstype}", self.path)),
             Some(fstype) => clear.push(format!("{} {fstype} ({})", self.path, named.join(", "))),
         }
+    }
+
+    /// Only the devices `/` sits on need Tang, to boot without a passphrase in the office: another disk is unlocked
+    /// by a key file kept on the encrypted root, which is as safe as root itself. Several when `/` spans them (LVM,
+    /// RAID, btrfs).
+    fn find_root_luks(&self, root: &mut Vec<String>) {
+        match self.fstype.as_deref() {
+            Some("crypto_LUKS") if self.fsver.as_deref() == Some("2") && self.holds_root() => {
+                root.push(self.path.clone())
+            }
+            _ => self.children.iter().for_each(|child| child.find_root_luks(root)),
+        }
+    }
+
+    fn holds_root(&self) -> bool {
+        self.mountpoints.iter().flatten().any(|mounted| mounted == "/") || self.children.iter().any(Device::holds_root)
     }
 }
 
@@ -234,6 +259,36 @@ mod tests {
         assert_eq!(luks, ["/dev/nvme0n1p3"]);
         // a mount point outside the system ones is not named: it may hold a user name or a volume label
         assert_eq!(clear, ["/dev/nvme0n1p4 swap ([SWAP])", "/dev/sda1 ext4 (elsewhere)"]);
+    }
+
+    #[test]
+    fn only_the_luks_devices_under_root_need_tang() {
+        let device = |path: &str,
+                      kind: &str,
+                      fstype: Option<&str>,
+                      mountpoint: Option<&str>,
+                      children: Vec<serde_json::Value>| {
+            serde_json::json!({"name": path, "path": path, "type": kind, "fstype": fstype, "fsver": "2", "rm": false,
+                "tran": "nvme", "parttype": null, "mountpoints": [mountpoint], "children": children})
+        };
+        let tree = serde_json::json!({"blockdevices": [
+            device("/dev/nvme0n1", "disk", None, None, vec![
+                device("/dev/nvme0n1p2", "part", Some("crypto_LUKS"), None, vec![
+                    device("/dev/mapper/root_crypt", "crypt", Some("LVM2_member"), None, vec![
+                        device("/dev/mapper/vg-root", "lvm", Some("ext4"), Some("/"), vec![]),
+                    ]),
+                ]),
+            ]),
+            device("/dev/sda", "disk", None, None, vec![
+                device("/dev/sda1", "part", Some("crypto_LUKS"), None, vec![
+                    device("/dev/mapper/data", "crypt", Some("ext4"), Some("/mnt/data"), vec![]),
+                ]),
+            ]),
+        ]});
+        let tree: Lsblk = serde_json::from_value(tree).unwrap();
+        let mut root = Vec::new();
+        tree.blockdevices.iter().for_each(|disk| disk.find_root_luks(&mut root));
+        assert_eq!(root, ["/dev/nvme0n1p2"]);
     }
 
     #[test]
