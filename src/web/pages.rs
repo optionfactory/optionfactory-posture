@@ -1778,7 +1778,7 @@ mod tests {
                 admins: dir.join("admins"),
                 domain: None,
             },
-            key: ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"test"),
+            key: aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, b"test"),
         }
     }
 

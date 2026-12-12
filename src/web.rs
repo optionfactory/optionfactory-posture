@@ -63,14 +63,15 @@ struct Web {
     machines: PathBuf,
     login: Login,
     /// Signs the session cookies; new at every start, which signs everyone out.
-    key: ring::hmac::Key,
+    key: aws_lc_rs::hmac::Key,
 }
 
 /// The pages of the reports, read-only: all of them for the admins on the list, those of their own machines for the
 /// owners.
 pub fn pages(reports: PathBuf, machines: PathBuf, login: Login) -> Result<Router, String> {
-    let rng = ring::rand::SystemRandom::new();
-    let key = ring::hmac::Key::generate(ring::hmac::HMAC_SHA256, &rng).map_err(|_| "no randomness".to_string())?;
+    let rng = aws_lc_rs::rand::SystemRandom::new();
+    let key =
+        aws_lc_rs::hmac::Key::generate(aws_lc_rs::hmac::HMAC_SHA256, &rng).map_err(|_| "no randomness".to_string())?;
     let web = Arc::new(Web {
         reports,
         machines,
@@ -221,16 +222,16 @@ async fn signed_in_page(
 }
 
 /// The email and the expiry, signed with the key of this run.
-fn session(key: &ring::hmac::Key, email: &str, expiry: Timestamp) -> String {
+fn session(key: &aws_lc_rs::hmac::Key, email: &str, expiry: Timestamp) -> String {
     let payload = URL_SAFE_NO_PAD.encode(format!("{email} {}", expiry.as_second()));
-    let tag = URL_SAFE_NO_PAD.encode(ring::hmac::sign(key, payload.as_bytes()));
+    let tag = URL_SAFE_NO_PAD.encode(aws_lc_rs::hmac::sign(key, payload.as_bytes()));
     format!("{payload}.{tag}")
 }
 
 /// Who a valid session cookie is for, while they are still an admin or own a machine on the list.
 fn signed_in(web: &Web, session: &str) -> Option<Viewer> {
     let (payload, tag) = session.split_once('.')?;
-    ring::hmac::verify(&web.key, payload.as_bytes(), &URL_SAFE_NO_PAD.decode(tag).ok()?).ok()?;
+    aws_lc_rs::hmac::verify(&web.key, payload.as_bytes(), &URL_SAFE_NO_PAD.decode(tag).ok()?).ok()?;
     let payload = String::from_utf8(URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
     let (email, expiry) = payload.split_once(' ')?;
     let valid = expiry.parse::<i64>().ok()? > Timestamp::now().as_second();
@@ -281,15 +282,18 @@ fn redirect_uri(login: &Login) -> String {
 
 /// Google's authorization code flow with PKCE; the state and the verifier wait in a short cookie.
 async fn sign_in(State(web): State<Arc<Web>>) -> Response {
-    let rng = ring::rand::SystemRandom::new();
+    let rng = aws_lc_rs::rand::SystemRandom::new();
     let random = |len: usize| {
         let mut bytes = vec![0u8; len];
-        ring::rand::SecureRandom::fill(&rng, &mut bytes).map(|()| URL_SAFE_NO_PAD.encode(bytes))
+        aws_lc_rs::rand::SecureRandom::fill(&rng, &mut bytes).map(|()| URL_SAFE_NO_PAD.encode(bytes))
     };
     let (Ok(state), Ok(verifier)) = (random(16), random(32)) else {
         return message(StatusCode::INTERNAL_SERVER_ERROR, "No randomness for the login.");
     };
-    let challenge = URL_SAFE_NO_PAD.encode(ring::digest::digest(&ring::digest::SHA256, verifier.as_bytes()));
+    let challenge = URL_SAFE_NO_PAD.encode(aws_lc_rs::digest::digest(
+        &aws_lc_rs::digest::SHA256,
+        verifier.as_bytes(),
+    ));
     let mut url = format!(
         "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&scope=openid%20email&client_id={}\
          &redirect_uri={}&state={state}&code_challenge={challenge}&code_challenge_method=S256&prompt=select_account",
@@ -513,7 +517,7 @@ mod tests {
                 admins: dir.join("admins"),
                 domain: None,
             },
-            key: ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"test"),
+            key: aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, b"test"),
         }
     }
 

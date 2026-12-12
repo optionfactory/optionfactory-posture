@@ -68,11 +68,6 @@ enum Command {
 }
 
 fn main() -> ExitCode {
-    // ring for every TLS connection of this binary, the reports and the exchange with Google at login: with the features
-    // we take, ureq brings no crypto provider of its own, and a connection that finds none panics. rustls marks ring
-    // deprecated only because it has no post-quantum key exchange
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
     let outcome = match Cli::parse().command {
         Command::Report { collector } => delivery::queue_and_send(report::Report::take(), Path::new(STATE), &collector),
         Command::Status => status::status(),

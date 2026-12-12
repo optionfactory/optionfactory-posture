@@ -179,6 +179,6 @@ collects and why.
 
 A single static binary (musl), released on GitHub with `SHA256SUMS`, and packaged in the signed APT repository
 [linux-packages](https://github.com/optionfactory/linux-packages). The dependencies are few: `ureq` with rustls for
-sending and for the login, `lettre` with rustls for the mails, `ring` for the hashes and the signed sessions, `axum`
-and `tokio` for the collector, `serde`, `serde_json` and `toml` for the reports and the settings, `base64`, `jiff` and
-`clap`.
+sending and for the login, `lettre` with rustls for the mails, `aws-lc-rs` for the hashes and the signed sessions and as
+the crypto library of rustls (the only one in the binary), `axum` and `tokio` for the collector, `serde`, `serde_json`
+and `toml` for the reports and the settings, `base64`, `jiff` and `clap`.

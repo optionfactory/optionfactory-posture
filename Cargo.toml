@@ -1,6 +1,6 @@
 [package]
 name = "optionfactory-posture"
-version = "0.11.1"
+version = "0.11.2"
 edition = "2024"
 license = "MIT"
 
@@ -8,14 +8,11 @@ license = "MIT"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "query", "tokio"] }
 base64 = "0.23"
 clap = { version = "4.6", features = ["derive", "env"] }
-ring = "0.17"
+aws-lc-rs = "1.20"
 jiff = { version = "1.1.1", features = ["serde"] }
-lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "rustls", "aws-lc-rs", "webpki-roots"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
-tokio = { version = "1.54.1", features = ["rt", "net", "fs", "time", "signal"] }
-# ring, as lettre: since 3.6 the rustls feature of ureq would bring aws-lc-rs, a second crypto library, built from C.
-# main installs it as the provider of the process
-rustls = { version = "0.23.48", default-features = false, features = ["ring"] }
-ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+tokio = { version = "1.54.2", features = ["rt", "net", "fs", "time", "signal"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
