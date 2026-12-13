@@ -4,22 +4,14 @@ use crate::collect::Client;
 use crate::machines;
 use axum::Router;
 use axum::extract::{Extension, Path as UrlPath, Query, State};
-use axum::http::{HeaderMap, StatusCode, header};
-use axum::response::{AppendHeaders, Html, IntoResponse, Redirect, Response};
+use axum::http::{StatusCode, header};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use jiff::{SignedDuration, Timestamp};
+use oidc_login::axum::{AuditEvent, AuthError, OidcAuth};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
-const SESSION: SignedDuration = SignedDuration::from_hours(12);
-/// `__Host-`: only this host, over HTTPS, at `/`, so that no sibling subdomain can plant it.
-const SESSION_COOKIE: &str = "__Host-posture_session";
-/// `__Secure-`: over HTTPS only; it stays under `/oidc`, which `__Host-` would not allow.
-const LOGIN_COOKIE: &str = "__Secure-posture_login";
 const STYLE: &str = include_str!("web/posture.css");
 /// Under the SIL Open Font License, `web/fonts/OFL.txt`.
 const FONTS: [(&str, &[u8]); 3] = [
@@ -38,21 +30,8 @@ const FONTS: [(&str, &[u8]); 3] = [
 ];
 const ADMINS_ONLY: &str = "Only the admins see this page.";
 
-/// The Google OAuth client the pages sign in with, and who may read them.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Login {
-    pub client_id: String,
-    pub client_secret: String,
-    /// `https://<host>`, where Google sends the browser back after the login.
-    pub public_url: String,
-    /// One email per line, read again at every request: taking someone off revokes their session.
-    pub admins: PathBuf,
-    /// Google Workspace domain: Google offers only its accounts (`hd`), and only its ID tokens are accepted.
-    pub domain: Option<String>,
-}
-
 /// Who is signed in: an admin reads every page, an owner of machines on the list only the pages of those machines.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Viewer {
     pub email: String,
     pub admin: bool,
@@ -61,26 +40,76 @@ pub(crate) struct Viewer {
 struct Web {
     reports: PathBuf,
     machines: PathBuf,
-    login: Login,
-    /// Signs the session cookies; new at every start, which signs everyone out.
-    key: aws_lc_rs::hmac::Key,
 }
 
 /// The pages of the reports, read-only: all of them for the admins on the list, those of their own machines for the
 /// owners.
-pub fn pages(reports: PathBuf, machines: PathBuf, login: Login) -> Result<Router, String> {
-    let rng = aws_lc_rs::rand::SystemRandom::new();
-    let key =
-        aws_lc_rs::hmac::Key::generate(aws_lc_rs::hmac::HMAC_SHA256, &rng).map_err(|_| "no randomness".to_string())?;
-    let web = Arc::new(Web {
-        reports,
-        machines,
-        login,
-        key,
-    });
-    let mut router = Router::new();
+pub fn pages(
+    reports: PathBuf,
+    machines: PathBuf,
+    admins: PathBuf,
+    login: oidc_login::Config,
+) -> Result<Router, String> {
+    let auth = build_auth(machines.clone(), admins, login)?;
+    let web = Arc::new(Web { reports, machines });
+    Ok(router(web, &auth))
+}
+
+fn build_auth(machines: PathBuf, admins: PathBuf, login: oidc_login::Config) -> Result<OidcAuth, String> {
+    OidcAuth::new(Some(login))
+        .map_err(|e| format!("login: {e}"))
+        .map(|auth| {
+            auth.cookie_prefix("posture")
+                .authorize(
+                    move |session, extensions| match viewer(&admins, &machines, &session.user) {
+                        Some(v) => {
+                            extensions.insert(v);
+                            Ok(())
+                        }
+                        None => Err(AuthError::Forbidden(format!(
+                            "{} is not an admin and owns no machine on the list.",
+                            session.user
+                        ))),
+                    },
+                )
+                .render_message(message)
+                .on_event(|event, extensions| {
+                    let client = extensions
+                        .get::<Client>()
+                        .map(|c| c.0.to_string())
+                        .unwrap_or_else(|| "unknown".to_string());
+                    match event {
+                        AuditEvent::SignedIn { .. } => {}
+                        AuditEvent::Refused {
+                            user: Some(email),
+                            reason,
+                        } => {
+                            eprintln!("optionfactory-posture: {email} refused from {client}: {reason}");
+                        }
+                        AuditEvent::Refused { user: None, reason } | AuditEvent::Error { reason } => {
+                            eprintln!("optionfactory-posture: login from {client}: {reason}");
+                        }
+                    }
+                })
+        })
+}
+
+fn router(web: Arc<Web>, auth: &OidcAuth) -> Router {
+    let mut public = Router::new().route(
+        "/posture.css",
+        get(|| async {
+            (
+                [
+                    (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+                    (header::CACHE_CONTROL, "max-age=3600"),
+                    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+                ],
+                STYLE,
+            )
+        }),
+    );
     for (path, font) in FONTS {
-        router = router.route(
+        public = public.route(
             path,
             get(move || async move {
                 (
@@ -94,7 +123,7 @@ pub fn pages(reports: PathBuf, machines: PathBuf, login: Login) -> Result<Router
             }),
         );
     }
-    Ok(router
+    let protected = Router::new()
         .route("/", get(overview))
         .route("/machines/{name}", get(machine))
         .route("/people", get(people))
@@ -102,24 +131,12 @@ pub fn pages(reports: PathBuf, machines: PathBuf, login: Login) -> Result<Router
         .route("/types", get(kinds))
         .route("/types/{kind}", get(kind))
         .route("/checks", get(checks))
-        .route("/checks/{name}", get(check))
-        .route(
-            "/posture.css",
-            get(|| async {
-                (
-                    [
-                        (header::CONTENT_TYPE, "text/css; charset=utf-8"),
-                        (header::CACHE_CONTROL, "max-age=3600"),
-                        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-                    ],
-                    STYLE,
-                )
-            }),
-        )
-        .route("/login", get(sign_in))
-        .route("/oidc/callback", get(callback))
-        .route("/logout", get(sign_out))
-        .with_state(web))
+        .route("/checks/{name}", get(check));
+
+    public
+        .merge(auth.routes())
+        .merge(auth.protect(protected))
+        .with_state(web)
 }
 
 /// `?show=attention`, `?show=passing` or `?show=silent`: the machines of a summary card.
@@ -128,82 +145,86 @@ struct Show {
     show: Option<String>,
 }
 
-async fn overview(State(web): State<Arc<Web>>, headers: HeaderMap, Query(query): Query<Show>) -> Response {
-    signed_in_page(web, headers, "", move |web, viewer| {
+async fn overview(
+    State(web): State<Arc<Web>>,
+    Extension(viewer): Extension<Viewer>,
+    Query(query): Query<Show>,
+) -> Response {
+    render_page(web, viewer, "", move |web, viewer| {
         pages::render_overview(web, viewer, query.show.as_deref())
     })
     .await
 }
 
-async fn machine(State(web): State<Arc<Web>>, headers: HeaderMap, UrlPath(name): UrlPath<String>) -> Response {
-    signed_in_page(web, headers, "Not on the list of machines.", move |web, viewer| {
+async fn machine(
+    State(web): State<Arc<Web>>,
+    Extension(viewer): Extension<Viewer>,
+    UrlPath(name): UrlPath<String>,
+) -> Response {
+    render_page(web, viewer, "Not on the list of machines.", move |web, viewer| {
         pages::render_machine(web, viewer, &name)
     })
     .await
 }
 
-async fn people(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
-    signed_in_page(web, headers, ADMINS_ONLY, pages::render_people).await
+async fn people(State(web): State<Arc<Web>>, Extension(viewer): Extension<Viewer>) -> Response {
+    render_page(web, viewer, ADMINS_ONLY, pages::render_people).await
 }
 
 async fn person(
     State(web): State<Arc<Web>>,
-    headers: HeaderMap,
+    Extension(viewer): Extension<Viewer>,
     UrlPath(owner): UrlPath<String>,
     Query(query): Query<Show>,
 ) -> Response {
-    signed_in_page(web, headers, "Owns no machine on the list.", move |web, viewer| {
+    render_page(web, viewer, "Owns no machine on the list.", move |web, viewer| {
         pages::render_person(web, viewer, &owner, query.show.as_deref())
     })
     .await
 }
 
-async fn kinds(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
-    signed_in_page(web, headers, ADMINS_ONLY, pages::render_types).await
+async fn kinds(State(web): State<Arc<Web>>, Extension(viewer): Extension<Viewer>) -> Response {
+    render_page(web, viewer, ADMINS_ONLY, pages::render_types).await
 }
 
 async fn kind(
     State(web): State<Arc<Web>>,
-    headers: HeaderMap,
+    Extension(viewer): Extension<Viewer>,
     UrlPath(kind): UrlPath<String>,
     Query(query): Query<Show>,
 ) -> Response {
-    signed_in_page(web, headers, "No such type of machine.", move |web, viewer| {
+    render_page(web, viewer, "No such type of machine.", move |web, viewer| {
         pages::render_kind(web, viewer, &kind, query.show.as_deref())
     })
     .await
 }
 
-async fn checks(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
-    signed_in_page(web, headers, ADMINS_ONLY, pages::render_checks).await
+async fn checks(State(web): State<Arc<Web>>, Extension(viewer): Extension<Viewer>) -> Response {
+    render_page(web, viewer, ADMINS_ONLY, pages::render_checks).await
 }
 
-async fn check(State(web): State<Arc<Web>>, headers: HeaderMap, UrlPath(name): UrlPath<String>) -> Response {
-    signed_in_page(web, headers, "No such check.", move |web, viewer| {
+async fn check(
+    State(web): State<Arc<Web>>,
+    Extension(viewer): Extension<Viewer>,
+    UrlPath(name): UrlPath<String>,
+) -> Response {
+    render_page(web, viewer, "No such check.", move |web, viewer| {
         pages::render_check(web, viewer, &name)
     })
     .await
 }
 
 /// `missing` is the message when the page has nothing to show, for a name not on the list.
-async fn signed_in_page(
+async fn render_page(
     web: Arc<Web>,
-    headers: HeaderMap,
+    viewer: Viewer,
     missing: &'static str,
     render: impl FnOnce(&Web, &Viewer) -> Result<Option<String>, String> + Send + 'static,
 ) -> Response {
-    let session = cookie(&headers, SESSION_COOKIE).map(str::to_string);
-    let rendered = tokio::task::spawn_blocking(move || {
-        let Some(viewer) = session.and_then(|session| signed_in(&web, &session)) else {
-            return Ok(None);
-        };
-        render(&web, &viewer).map(|page| Some(page.ok_or(())))
-    })
-    .await;
+    let rendered = tokio::task::spawn_blocking(move || render(&web, &viewer)).await;
     match rendered {
-        Ok(Ok(Some(Ok(page)))) => html(StatusCode::OK, page),
-        Ok(Ok(Some(Err(())))) => message(StatusCode::NOT_FOUND, missing),
-        Ok(Ok(None)) => Redirect::to("/login").into_response(),
+        Ok(Ok(Some(page))) => html(StatusCode::OK, page),
+        Ok(Ok(None)) => message(StatusCode::NOT_FOUND, missing),
         Ok(Err(e)) => {
             eprintln!("optionfactory-posture: {e}");
             message(
@@ -221,27 +242,10 @@ async fn signed_in_page(
     }
 }
 
-/// The email and the expiry, signed with the key of this run.
-fn session(key: &aws_lc_rs::hmac::Key, email: &str, expiry: Timestamp) -> String {
-    let payload = URL_SAFE_NO_PAD.encode(format!("{email} {}", expiry.as_second()));
-    let tag = URL_SAFE_NO_PAD.encode(aws_lc_rs::hmac::sign(key, payload.as_bytes()));
-    format!("{payload}.{tag}")
-}
-
-/// Who a valid session cookie is for, while they are still an admin or own a machine on the list.
-fn signed_in(web: &Web, session: &str) -> Option<Viewer> {
-    let (payload, tag) = session.split_once('.')?;
-    aws_lc_rs::hmac::verify(&web.key, payload.as_bytes(), &URL_SAFE_NO_PAD.decode(tag).ok()?).ok()?;
-    let payload = String::from_utf8(URL_SAFE_NO_PAD.decode(payload).ok()?).ok()?;
-    let (email, expiry) = payload.split_once(' ')?;
-    let valid = expiry.parse::<i64>().ok()? > Timestamp::now().as_second();
-    valid.then(|| viewer(web, email))?
-}
-
 /// Read again at every request: who is taken off the admins, or whose last machine leaves the list, is signed out.
-fn viewer(web: &Web, email: &str) -> Option<Viewer> {
-    let admin = is_admin(&web.login.admins, email);
-    let owner = || match machines::read(&web.machines) {
+fn viewer(admins: &Path, machines_file: &Path, email: &str) -> Option<Viewer> {
+    let admin = is_admin(admins, email);
+    let owner = || match machines::read(machines_file) {
         Ok(machines) => machines.iter().any(|machine| machine.owner.eq_ignore_ascii_case(email)),
         Err(e) => {
             eprintln!("optionfactory-posture: {e}");
@@ -265,199 +269,6 @@ fn is_admin(admins: &Path, email: &str) -> bool {
             false
         }
     }
-}
-
-fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(';'))
-        .find_map(|pair| pair.trim().strip_prefix(name)?.strip_prefix('='))
-}
-
-fn redirect_uri(login: &Login) -> String {
-    format!("{}/oidc/callback", login.public_url.trim_end_matches('/'))
-}
-
-/// Google's authorization code flow with PKCE; the state and the verifier wait in a short cookie.
-async fn sign_in(State(web): State<Arc<Web>>) -> Response {
-    let rng = aws_lc_rs::rand::SystemRandom::new();
-    let random = |len: usize| {
-        let mut bytes = vec![0u8; len];
-        aws_lc_rs::rand::SecureRandom::fill(&rng, &mut bytes).map(|()| URL_SAFE_NO_PAD.encode(bytes))
-    };
-    let (Ok(state), Ok(verifier)) = (random(16), random(32)) else {
-        return message(StatusCode::INTERNAL_SERVER_ERROR, "No randomness for the login.");
-    };
-    let challenge = URL_SAFE_NO_PAD.encode(aws_lc_rs::digest::digest(
-        &aws_lc_rs::digest::SHA256,
-        verifier.as_bytes(),
-    ));
-    let mut url = format!(
-        "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&scope=openid%20email&client_id={}\
-         &redirect_uri={}&state={state}&code_challenge={challenge}&code_challenge_method=S256&prompt=select_account",
-        url_encode(&web.login.client_id),
-        url_encode(&redirect_uri(&web.login)),
-    );
-    if let Some(domain) = &web.login.domain {
-        url.push_str(&format!("&hd={}", url_encode(domain)));
-    }
-    (
-        AppendHeaders([(
-            header::SET_COOKIE,
-            format!("{LOGIN_COOKIE}={state}.{verifier}; Path=/oidc; Max-Age=600; HttpOnly; Secure; SameSite=Lax"),
-        )]),
-        Redirect::to(&url),
-    )
-        .into_response()
-}
-
-#[derive(Deserialize)]
-struct Callback {
-    code: Option<String>,
-    state: Option<String>,
-}
-
-async fn callback(
-    State(web): State<Arc<Web>>,
-    Extension(Client(client)): Extension<Client>,
-    headers: HeaderMap,
-    Query(query): Query<Callback>,
-) -> Response {
-    let Some((state, verifier)) = cookie(&headers, LOGIN_COOKIE).and_then(|value| value.split_once('.')) else {
-        return message(StatusCode::BAD_REQUEST, "The login took too long: sign in again.");
-    };
-    let (Some(code), true) = (query.code, query.state.as_deref() == Some(state)) else {
-        return message(
-            StatusCode::BAD_REQUEST,
-            "The login was refused or did not start here: sign in again.",
-        );
-    };
-    let verifier = verifier.to_string();
-    let signed = {
-        let web = web.clone();
-        tokio::task::spawn_blocking(move || {
-            let email = google_email(&web.login, &code, &verifier)?;
-            Ok::<_, String>((viewer(&web, &email).is_some(), email))
-        })
-        .await
-        .map_err(|e| e.to_string())
-        .and_then(|signed| signed)
-    };
-    let email = match signed {
-        Ok((true, email)) => email,
-        Ok((false, email)) => {
-            eprintln!("optionfactory-posture: {email} signed in from {client} but is no admin and owns no machine");
-            return message(
-                StatusCode::FORBIDDEN,
-                &format!("{email} is not an admin and owns no machine on the list."),
-            );
-        }
-        Err(e) => {
-            eprintln!("optionfactory-posture: login from {client}: {e}");
-            return message(
-                StatusCode::BAD_GATEWAY,
-                "Google did not confirm the login: sign in again.",
-            );
-        }
-    };
-    (
-        AppendHeaders([
-            (
-                header::SET_COOKIE,
-                format!(
-                    "{SESSION_COOKIE}={}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Lax",
-                    session(&web.key, &email, Timestamp::now() + SESSION),
-                    SESSION.as_secs()
-                ),
-            ),
-            (
-                header::SET_COOKIE,
-                format!("{LOGIN_COOKIE}=; Path=/oidc; Max-Age=0; HttpOnly; Secure; SameSite=Lax"),
-            ),
-        ]),
-        Redirect::to("/"),
-    )
-        .into_response()
-}
-
-/// Exchanges the code for the ID token and returns its verified email. The token comes straight from Google over TLS,
-/// so its signature need not be checked (OpenID Connect Core 1.0, 3.1.3.7); its claims still are.
-fn google_email(login: &Login, code: &str, verifier: &str) -> Result<String, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(true)
-        .timeout_global(Some(Duration::from_secs(20)))
-        .build()
-        .into();
-    let redirect_uri = redirect_uri(login);
-    let body = agent
-        .post("https://oauth2.googleapis.com/token")
-        .send_form([
-            ("grant_type", "authorization_code"),
-            ("code", code),
-            ("client_id", &login.client_id),
-            ("client_secret", &login.client_secret),
-            ("redirect_uri", &redirect_uri),
-            ("code_verifier", verifier),
-        ])
-        .and_then(|mut response| response.body_mut().read_to_string())
-        .map_err(|e| e.to_string())?;
-    #[derive(Deserialize)]
-    struct Tokens {
-        id_token: String,
-    }
-    let tokens: Tokens = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-    id_token_email(login, &tokens.id_token)
-}
-
-/// The verified email of an ID token whose issuer, audience, expiry and domain are the expected ones.
-fn id_token_email(login: &Login, id_token: &str) -> Result<String, String> {
-    #[derive(Deserialize)]
-    struct Claims {
-        iss: String,
-        aud: String,
-        exp: i64,
-        email: String,
-        #[serde(default)]
-        email_verified: bool,
-        hd: Option<String>,
-    }
-    let claims = id_token.split('.').nth(1).ok_or("ID token without claims")?;
-    let claims = URL_SAFE_NO_PAD.decode(claims).map_err(|e| e.to_string())?;
-    let claims: Claims = serde_json::from_slice(&claims).map_err(|e| e.to_string())?;
-    if !matches!(
-        claims.iss.as_str(),
-        "https://accounts.google.com" | "accounts.google.com"
-    ) {
-        return Err(format!("ID token from {}", claims.iss));
-    }
-    if claims.aud != login.client_id {
-        return Err(format!("ID token for {}", claims.aud));
-    }
-    if claims.exp <= Timestamp::now().as_second() {
-        return Err("expired ID token".to_string());
-    }
-    if !claims.email_verified {
-        return Err(format!("{} is not verified", claims.email));
-    }
-    if let Some(domain) = &login.domain
-        && claims.hd.as_ref() != Some(domain)
-    {
-        return Err(format!("{} is not an account of {domain}", claims.email));
-    }
-    Ok(claims.email.to_ascii_lowercase())
-}
-
-async fn sign_out() -> Response {
-    (
-        AppendHeaders([(
-            header::SET_COOKIE,
-            format!("{SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"),
-        )]),
-        message(StatusCode::OK, "Signed out."),
-    )
-        .into_response()
 }
 
 pub(crate) fn url_encode(text: &str) -> String {
@@ -498,8 +309,11 @@ fn message(status: StatusCode, text: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::Timestamp;
 
-    fn web(dir: &Path) -> Web {
+    #[test]
+    fn only_an_admin_or_an_owner_is_a_viewer() {
+        let dir = std::env::temp_dir().join(format!("optionfactory-posture-web-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("reports")).unwrap();
         std::fs::write(dir.join("admins"), "# domain-admins\nmario.rossi@optionfactory.net\n").unwrap();
         std::fs::write(
@@ -507,74 +321,115 @@ mod tests {
             format!("kup luigi.verdi@optionfactory.net {}\n", "0".repeat(64)),
         )
         .unwrap();
-        Web {
-            reports: dir.join("reports"),
-            machines: dir.join("machines"),
-            login: Login {
-                client_id: String::new(),
-                client_secret: String::new(),
-                public_url: String::new(),
-                admins: dir.join("admins"),
-                domain: None,
-            },
-            key: aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, b"test"),
-        }
-    }
 
-    #[test]
-    fn a_session_counts_only_signed_unexpired_and_for_an_admin_or_an_owner() {
-        let dir = std::env::temp_dir().join(format!("optionfactory-posture-web-{}", std::process::id()));
-        let web = web(&dir);
-        let later = Timestamp::now() + SESSION;
-        let admin = session(&web.key, "mario.rossi@optionfactory.net", later);
-        let (payload, _) = admin.split_once('.').unwrap();
-        let forged = format!("{payload}.{}", URL_SAFE_NO_PAD.encode([0u8; 32]));
-        let expired = session(&web.key, "mario.rossi@optionfactory.net", Timestamp::now() - SESSION);
-        let owner = session(&web.key, "luigi.verdi@optionfactory.net", later);
-        let other = session(&web.key, "anna.bianchi@optionfactory.net", later);
-
-        let valid = [&admin, &forged, &expired, &owner, &other]
-            .map(|cookie| signed_in(&web, cookie).map(|viewer| (viewer.email, viewer.admin)));
+        let resolved = [
+            "mario.rossi@optionfactory.net",
+            "luigi.verdi@optionfactory.net",
+            "anna.bianchi@optionfactory.net",
+        ]
+        .map(|email| viewer(&dir.join("admins"), &dir.join("machines"), email).map(|v| (v.email, v.admin)));
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(
-            valid,
+            resolved,
             [
                 Some(("mario.rossi@optionfactory.net".to_string(), true)),
-                None,
-                None,
                 Some(("luigi.verdi@optionfactory.net".to_string(), false)),
-                None
+                None,
             ]
         );
     }
 
     #[test]
-    fn only_id_tokens_of_the_domain_sign_in() {
-        let login = Login {
-            client_id: "client".to_string(),
-            client_secret: String::new(),
-            public_url: String::new(),
-            admins: PathBuf::new(),
-            domain: Some("optionfactory.net".to_string()),
-        };
-        let id_token = |email: &str, hd: Option<&str>| {
-            let claims = serde_json::json!({
-                "iss": "https://accounts.google.com",
-                "aud": "client",
-                "exp": Timestamp::now().as_second() + 60,
-                "email": email,
-                "email_verified": true,
-                "hd": hd,
-            });
-            format!("header.{}.signature", URL_SAFE_NO_PAD.encode(claims.to_string()))
-        };
+    fn taking_someone_off_admins_revokes_their_session_immediately() {
+        let dir = std::env::temp_dir().join(format!("optionfactory-posture-web-revoke-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("reports")).unwrap();
+        let admins_file = dir.join("admins");
+        let machines_file = dir.join("machines");
+        std::fs::write(&admins_file, "mario.rossi@optionfactory.net\n").unwrap();
+        std::fs::write(&machines_file, "").unwrap();
 
-        let emails = [
-            id_token("Mario.Rossi@optionfactory.net", Some("optionfactory.net")),
-            id_token("mario.rossi@gmail.com", None),
-            id_token("mario.rossi@guests.opfa.net", Some("guests.opfa.net")),
-        ]
-        .map(|token| id_token_email(&login, &token).ok());
-        assert_eq!(emails, [Some("mario.rossi@optionfactory.net".to_string()), None, None]);
+        let login: oidc_login::Config = serde_json::from_value(serde_json::json!({
+            "issuer": "https://accounts.google.com",
+            "endpoints": {
+                "authorization": "https://accounts.google.com/o/oauth2/v2/auth",
+                "token": "https://oauth2.googleapis.com/token"
+            },
+            "client_id": "client",
+            "client_secret": "",
+            "public_url": "https://posture.optionfactory.net",
+            "allow": "claims.email_verified == true && 'hd' in claims && claims.hd == 'optionfactory.net'"
+        }))
+        .unwrap();
+
+        let auth = build_auth(machines_file.clone(), admins_file.clone(), login).unwrap();
+        let cookie_name = auth.session_cookie_name().unwrap();
+        let signed = auth
+            .client()
+            .unwrap()
+            .seal_session(&oidc_login::Session {
+                user: "mario.rossi@optionfactory.net".into(),
+                expires: Timestamp::now().as_second() + 300,
+                claims: Default::default(),
+            })
+            .unwrap();
+        let cookie = format!("{cookie_name}={signed}");
+        let app = router(
+            Arc::new(Web {
+                reports: dir.join("reports"),
+                machines: machines_file,
+            }),
+            &auth,
+        );
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (addr, handle) = rt.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let handle = tokio::spawn(axum::serve(listener, app).into_future());
+            (addr, handle)
+        });
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .build()
+            .into();
+
+        // While on admins, /people is served; taking them off revokes immediately with 403 and clears cookie.
+        let url = format!("http://{addr}/people");
+        let allowed = rt.block_on(async {
+            tokio::task::spawn_blocking({
+                let agent = agent.clone();
+                let url = url.clone();
+                let cookie = cookie.clone();
+                move || agent.get(&url).header("Cookie", &cookie).call().unwrap().status()
+            })
+            .await
+            .unwrap()
+        });
+        assert_eq!(allowed, 200);
+
+        std::fs::write(&admins_file, "").unwrap();
+        let (revoked_status, cleared) = rt.block_on(async {
+            tokio::task::spawn_blocking(move || {
+                let resp = agent.get(&url).header("Cookie", &cookie).call().unwrap();
+                let set_cookie = resp
+                    .headers()
+                    .get("set-cookie")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                (resp.status(), set_cookie)
+            })
+            .await
+            .unwrap()
+        });
+        handle.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(revoked_status, 403);
+        assert!(cleared.contains("Max-Age=0"));
     }
 }

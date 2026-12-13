@@ -124,13 +124,18 @@ listen = "127.0.0.1:8090"                        # for the reverse proxy, which 
 trusted_proxy = "172.18.0.10"                    # the proxy: only from it is X-Forwarded-For believed
 reports = "/var/lib/optionfactory-posture/reports"
 machines = "/etc/optionfactory-posture/machines"
+admins = "/etc/optionfactory-posture/admins"
 
 [login]                                          # without it, no pages (see Pages)
+issuer = "https://accounts.google.com"
 client_id = "<google oauth client>"
 client_secret = "<its secret>"
-public_url = "https://<host>"
-admins = "/etc/optionfactory-posture/admins"
-domain = "<google workspace domain>"             # optional
+public_url = "https://posture.example.com"
+allow = "claims.email_verified == true && 'hd' in claims && claims.hd == 'example.com'"
+
+[login.auth_params]                              # optional: e.g. Google Workspace domain hint and account picker
+hd = "example.com"
+prompt = "select_account"
 
 [mail]                                           # read only by `mail` (see Review, reminders and pending)
 relay = "smtp-relay.gmail.com"                   # STARTTLS, no credentials: the relay accepts the address of the server
@@ -161,8 +166,8 @@ longer.
 
 ## Pages
 
-With a `[login]` section, a Google OAuth client whose redirect URIs include `<public_url>/oidc/callback`, the collector
-also serves:
+With a `[login]` section (handled by [`oidc-login`](https://github.com/optionfactory/oidc-login), redirect URI
+`<public_url>/oidc/callback`), the collector also serves:
 
 - `/`: every machine of the list with its owner, its type and the time of its latest report, in a grid with one
   column per check not passing on one of them: a blank cell passes, a filled mark tells for how long the check has not
@@ -188,9 +193,10 @@ the binary and served by the collector, and they run no script.
 
 The emails in `admins` (one per line, read again at every request) read every page. The owners of the machines on the
 list read only `/` and `/people/<owner>`, both with their own machines, and `/machines/<name>` of those machines; the
-other pages, and the machines of others, are not found for them. Sessions last 12 hours and end when the
-collector restarts. With `domain` Google offers only the accounts of that Google Workspace domain, and ID tokens of
-other domains are refused. Without `[login]` there are no pages and the collector opens no connection.
+other pages, and the machines of others, are not found for them. Sessions last 12 hours by default and end when the
+collector restarts. `login.allow` is a CEL expression checked against the ID token `claims` (for Google Workspace, check
+`claims.email_verified == true && 'hd' in claims && claims.hd == '<domain>'` and pass `hd` under `[login.auth_params]`).
+Without `[login]` there are no pages and the collector opens no connection.
 
 ## Review, reminders and pending
 

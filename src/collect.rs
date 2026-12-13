@@ -57,8 +57,11 @@ pub struct Settings {
     /// The machines allowed to send, read again at every report.
     #[serde(default = "Settings::machines")]
     pub machines: PathBuf,
+    /// One email per line, read again at every request: taking someone off revokes their session.
+    #[serde(default = "Settings::admins")]
+    pub admins: PathBuf,
     /// Without it the collector serves no pages.
-    pub login: Option<web::Login>,
+    pub login: Option<oidc_login::Config>,
     /// Without it `mail` has nowhere to send; the collector itself does not read it.
     pub mail: Option<mail::Mail>,
 }
@@ -78,6 +81,9 @@ impl Settings {
     fn machines() -> PathBuf {
         PathBuf::from("/etc/optionfactory-posture/machines")
     }
+    fn admins() -> PathBuf {
+        PathBuf::from("/etc/optionfactory-posture/admins")
+    }
 }
 
 pub fn collect(config: &Path) -> Result<(), String> {
@@ -86,6 +92,7 @@ pub fn collect(config: &Path) -> Result<(), String> {
         trusted_proxy: proxy,
         reports,
         machines,
+        admins,
         login,
         mail: _,
     } = Settings::read(config)?;
@@ -115,7 +122,7 @@ pub fn collect(config: &Path) -> Result<(), String> {
             .layer(DefaultBodyLimit::max(16 * 1024))
             .with_state((reports.clone(), machines.clone()));
         if let Some(login) = login {
-            app = app.merge(web::pages(reports, machines, login)?);
+            app = app.merge(web::pages(reports, machines, admins, login)?);
         }
         let app = app.layer(middleware::from_fn_with_state(proxy, client));
         axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
@@ -400,7 +407,8 @@ mod tests {
             .unwrap();
         let settings: Settings = toml::from_str(example).unwrap();
         assert_eq!(settings.trusted_proxy, Some("172.18.0.10".parse().unwrap()));
-        assert!(settings.login.is_some_and(|login| login.domain.is_some()));
+        assert_eq!(settings.admins, PathBuf::from("/etc/optionfactory-posture/admins"));
+        assert!(settings.login.as_ref().is_some_and(|login| login.validate().is_ok()));
         assert!(settings.mail.is_some_and(|mail| mail.port == 587));
         assert!(toml::from_str::<Settings>("lsten = \"127.0.0.1:8090\"").is_err());
     }

@@ -1771,14 +1771,6 @@ mod tests {
         Web {
             reports: dir.join("reports"),
             machines: dir.join("machines"),
-            login: super::super::Login {
-                client_id: String::new(),
-                client_secret: String::new(),
-                public_url: String::new(),
-                admins: dir.join("admins"),
-                domain: None,
-            },
-            key: aws_lc_rs::hmac::Key::new(aws_lc_rs::hmac::HMAC_SHA256, b"test"),
         }
     }
 

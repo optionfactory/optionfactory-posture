@@ -107,23 +107,27 @@ given a Google login, the pages and the login routes (see below); nothing else.
 
 ## The pages and the login
 
-Optional: without a `[login]` section the collector serves no pages and opens no connection. With it, the admins (the
-emails in `admins`) read every page, the owner of a machine on the list of machines reads that machine's pages, and the
-collector connects to Google to sign them in.
+Optional: without a `[login]` section the collector serves no pages and opens no connection. With it (via
+[`oidc-login`](https://github.com/optionfactory/oidc-login/blob/master/SECURITY.md)), the admins (the emails in
+`admins`) read every page, the owner of a machine on the list of machines reads that machine's pages, and the collector
+connects to the configured OIDC provider to sign them in.
 
-- **Google signs in, the lists decide**: the authorization code flow with PKCE and a state bound to a short cookie. The
-  code goes back to Google over HTTPS, checked against the public roots built into the binary, with the client secret,
-  and the ID token it returns is checked for issuer, audience, expiry, a verified email and, with `domain`, its `hd`
-  claim. The email must be on the list of admins or own a machine on the list of machines, both read again at every
-  request, so taking someone off the list, or their last machine, closes their session at once. Owners are compared
-  in lower case.
+- **OIDC signs in, CEL and the lists decide**: discovery from `<issuer>/.well-known/openid-configuration`, authorization
+  code flow with PKCE (`S256`), 128-bit `state` and 128-bit `nonce` sealed in a single `__Host-posture_login` cookie.
+  The code goes back to `token_endpoint` over HTTPS (`webpki-roots`, no redirects, 256 KiB cap) with the client secret,
+  and the ID token it returns is checked for issuer, audience, `azp`, expiry, `nbf`, subject, `nonce`, and the
+  fail-closed CEL `login.allow` expression (for Google Workspace, requiring `email_verified` and `hd`, with `hd` also
+  passed via `[login.auth_params]`). The user must also be on `admins` or own a machine on `machines`, both read again
+  at every request, so taking someone off the list, or their last machine, revokes their session at once with `403` and
+  clears the cookie. Owners are compared in lower case.
 - **What an owner sees**: `/` and `/people/<owner>` with their own machines, and `/machines/<name>` of those. The other
   pages (`/people`, `/types`, `/checks`), the machines of others and the pending machines are "not found" for them, the
   same as a name not on the list. Findings only the admins can deal with, an unreadable report and its path on the
   server, are left out.
-- **Sessions**: a cookie with the email and the expiry (12 hours), signed with a key made at start and kept only in
-  memory: a restart signs everyone out. `__Host-` prefix, `HttpOnly`, `Secure`, `SameSite=Lax`. Signing out clears the
-  cookie in that browser; a copy of the cookie stays valid until it expires or the collector restarts.
+- **Sessions**: a cookie with the user identity and the expiry (12 hours by default), signed with a key made at start
+  and kept only in memory: a restart signs everyone out. `__Host-posture_session`, `HttpOnly`, `Secure`, `SameSite=Lax`.
+  Signing out clears the cookie in that browser; a copy of the cookie stays valid until it expires or the collector
+  restarts.
 - **Without a session**: `/login`, `/oidc/callback` (which sends the code to Google with the client secret),
   `/logout`, `/posture.css`, `/favicon.ico` and the three fonts under `/fonts/`.
 - **Read-only**: the pages only read the reports and the lists; nothing in them changes either, approves a machine or
